@@ -1,0 +1,3 @@
+- insert:
+    - id: deferred-prompts
+      name: 'dsh-plugin-deferred-prompts'

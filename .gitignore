@@ -1,0 +1,23 @@
+# Dependencies
+node_modules/
+.pnpm-store/
+
+# Logs and scratch output
+*.log
+npm-debug.log*
+pnpm-debug.log*
+probe-out.txt
+out.txt
+err.txt
+
+# OS and editors
+.DS_Store
+Thumbs.db
+desktop.ini
+.idea/
+.vscode/
+*.swp
+
+# Local only
+*.local
+.dsh/

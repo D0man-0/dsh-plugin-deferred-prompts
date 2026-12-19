@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Deferred prompts",
+    "description": "Adds a floating window where you keep prompts you do not want to forget and send any of them to the current chat with one click. The bookmark button in the chat header opens the window; write a prompt, press \"Add prompt\", and it stays in the list (stored in this browser) until you send or delete it. Sending goes through the Session's own prompt path as a queued message exactly like a typed prompt, removes the entry, and offers a short undo. The window behaves like the other plugin windows: drag, resize, maximize, close, remembered geometry; it stays open while you navigate between chats. Slash commands are sent as plain text (the composer's command path is not used)."
+  }
+}
