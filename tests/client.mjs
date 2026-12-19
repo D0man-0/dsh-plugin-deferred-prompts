@@ -2,8 +2,9 @@
  * Browser-half smoke test for the deferred-prompts plugin.
  *
  * Loads `client.js` in a VM sandbox with a fake module loader, React, Client
- * context, and Session service, then exercises registrations, the prompt list,
- * window state, persistence, and the send path without a browser.
+ * context, Session service, and the remote namespaces used for suggestions,
+ * then exercises registrations, the prompt list, window state, persistence,
+ * the `/` and `@` suggestion queries, and the send paths.
  */
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
@@ -12,8 +13,8 @@ import vm from 'node:vm'
 import assert from 'node:assert/strict'
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..')
-const plain = value => JSON.parse(JSON.stringify(value))
 const source = readFileSync(join(root, 'client.js'), 'utf8')
+const plain = value => JSON.parse(JSON.stringify(value))
 
 const React = {
   createElement: (type, props, ...children) => ({ type, props, children }),
@@ -38,6 +39,7 @@ const document = {
   createElement: () => ({ dataset: {}, textContent: '', remove() {} }),
   head: { appendChild: tag => { styleTags.push(tag) } },
   body: {},
+  activeElement: null,
   addEventListener: () => {},
   removeEventListener: () => {},
 }
@@ -64,6 +66,7 @@ const sandbox = {
   clearTimeout,
   setInterval,
   clearInterval,
+  AbortController,
 }
 sandbox.globalThis = sandbox
 vm.runInNewContext(source, sandbox, { filename: 'client.js' })
@@ -97,9 +100,83 @@ const fakeSession = {
   },
 }
 
+const commandListCalls = []
+let remoteEnabled = true
+const remote = {
+  commands: {
+    list: async (sessionId) => {
+      commandListCalls.push(String(sessionId))
+      return {
+        ok: true,
+        value: [
+          { name: 'compact', description: 'Compact the conversation' },
+          { name: 'model', description: 'Choose model' },
+          { name: 'permission', description: 'Permissions' },
+        ],
+      }
+    },
+  },
+  fileReferences: {
+    list: async () => ({
+      ok: true,
+      value: [
+        { path: 'README.md', kind: 'file' },
+        { path: 'src', kind: 'directory' },
+        { path: 'my file.txt', kind: 'file' },
+        { path: 'bad"name.txt', kind: 'file' },
+      ],
+    }),
+  },
+  sessionReferenceResolver: {
+    candidates: async () => ({
+      ok: true,
+      value: [
+        {
+          sessionId: 's-1',
+          label: 'Session label',
+          displayTitle: 'Session title',
+          mention: '@[Session title](dsh-session:s-1)',
+          sameWorkspace: true,
+          createdAt: 1,
+        },
+        {
+          sessionId: 's-2',
+          label: 'Other',
+          mention: '@[Other](dsh-session:s-2)',
+          cwd: 'D:/work',
+          sameWorkspace: false,
+          createdAt: 2,
+        },
+      ],
+    }),
+  },
+}
+
+const inputLog = []
+const fakeInput = {
+  state: {
+    getSnapshot: () => ({ draft: '', phase: 'plain' }),
+  },
+  setDraft(text) { inputLog.push({ kind: 'draft', text }) },
+  submit(mode, source) { inputLog.push({ kind: 'submit', mode, source }) },
+}
+const fakeConversation = { input: { for: () => fakeInput } }
+
 const registrations = []
 const effects = []
 let dictionaries
+
+const subagentChat = { parentSessionId: 'chat-1', childSessionId: 'sub-chat', mode: 'continuable' }
+const bindings = {
+  'chat-1': {
+    session: fakeSession,
+    ctx: { get: name => (name === 'conversation' ? fakeConversation : undefined) },
+  },
+  'sub-chat': {
+    session: fakeSession,
+    ctx: { get: () => undefined },
+  },
+}
 
 const ctx = {
   effect(fn, label) {
@@ -123,8 +200,10 @@ const ctx = {
       return () => {}
     },
   },
+  get: name => (name === 'remote' && remoteEnabled ? remote : undefined),
   sessions: {
-    binding: id => (id === 'chat-1' ? { session: fakeSession } : undefined),
+    binding: id => bindings[id],
+    subagentAddress: id => (id === 'sub-chat' ? subagentChat : undefined),
   },
 }
 
@@ -248,6 +327,74 @@ assert.deepEqual(plain(await api.sendPrompt(undefined, 'x')), { ok: false, code:
 assert.deepEqual(plain(await api.sendPrompt('missing', 'x')), { ok: false, code: 'no-chat' }, 'unknown chat')
 assert.deepEqual(plain(await api.sendPrompt('chat-1', '   ')), { ok: false, code: 'empty' }, 'empty prompt refused')
 
+// ---------------------------------------------------------- slash commands
+
+// A command line is routed through the composer's submit, not session.prompt.
+sendLog.length = 0
+inputLog.length = 0
+const commandResult = await api.sendPrompt('chat-1', '/compact')
+assert.deepEqual(plain(commandResult), { ok: true }, 'command accepted')
+assert.equal(sendLog.length, 0, 'command bypasses session.prompt')
+assert.deepEqual(plain(inputLog), [
+  { kind: 'draft', text: '/compact' },
+  { kind: 'submit', mode: 'queue', source: 'click' },
+], 'command goes through setDraft + submit')
+
+// A subagent chat has no command surface: the line is a plain prompt.
+sendLog.length = 0
+inputLog.length = 0
+const subResult = await api.sendPrompt('sub-chat', '/compact')
+assert.deepEqual(plain(subResult), { ok: true }, 'subagent chat accepts the line')
+assert.equal(inputLog.length, 0, 'subagent chat does not use the composer')
+assert.ok(sendLog.some(entry => entry.kind === 'prompt'), 'subagent chat goes through session.prompt')
+
+// ------------------------------------------------------------- suggestions
+
+// Slash commands: prefix matches first, catalog order kept, results cached.
+const slashAll = await api.suggest('chat-1', { trigger: '/', query: '' }, undefined)
+assert.equal(slashAll.length, 3, 'all commands listed')
+assert.deepEqual(plain(slashAll.map(row => row.kind)), ['command', 'command', 'command'])
+assert.equal(slashAll[0].label, '/compact')
+const slashMo = await api.suggest('chat-1', { trigger: '/', query: 'mo' }, undefined)
+assert.deepEqual(plain(slashMo.map(row => row.name)), ['model'], 'prefix match')
+assert.equal(commandListCalls.length, 1, 'command catalog cached per chat')
+
+// A subagent chat gets no command candidates and no catalog pull.
+const slashSub = await api.suggest('sub-chat', { trigger: '/', query: '' }, undefined)
+assert.deepEqual(plain(slashSub), [], 'no commands for a subagent chat')
+assert.equal(commandListCalls.length, 1, 'subagent chat does not pull the catalog')
+
+// @ references: files (quoted mentions for spaces, invalid paths dropped), then sessions.
+const atAll = await api.suggest('chat-1', { trigger: '@', query: '' }, undefined)
+const atRows = plain(atAll)
+assert.deepEqual(atRows.map(row => row.label), ['README.md', 'src/', 'my file.txt', 'Session title', 'Other'], 'file rows then session rows')
+assert.equal(atRows[0].mention, '@README.md')
+assert.equal(atRows[1].mention, '@src/')
+assert.equal(atRows[1].kind, 'directory')
+assert.equal(atRows[2].mention, '@"my file.txt"', 'spaces use the quoted grammar')
+assert.equal(atRows[3].kind, 'session')
+assert.equal(atRows[3].mention, '@[Session title](dsh-session:s-1)')
+assert.equal(atRows[4].detail, 'D:/work', 'other workspace shown')
+assert.equal(atRows.some(row => row.label.startsWith('bad')), false, 'unrepresentable paths dropped')
+
+// An explicitly opened quote keeps files only, with quoted mentions.
+const atQuoted = await api.suggest('chat-1', { trigger: '@', query: 'README', quoted: true }, undefined)
+const quotedRows = plain(atQuoted)
+assert.equal(quotedRows.length, 3, 'quoted search lists files only')
+assert.equal(quotedRows[0].mention, '@"README.md"', 'preserved quote')
+assert.equal(quotedRows[0].kind, 'file')
+assert.equal(quotedRows.some(row => row.kind === 'session'), false, 'no sessions in quoted mode')
+
+// An aborted request yields nothing.
+const aborted = new AbortController()
+aborted.abort()
+assert.deepEqual(plain(await api.suggest('chat-1', { trigger: '@', query: '' }, aborted.signal)), [], 'aborted suggestion')
+
+// Without the remote gateway the plugin still works; suggestions just stay empty.
+remoteEnabled = false
+assert.deepEqual(plain(await api.suggest('chat-1', { trigger: '/', query: '' }, undefined)), [], 'no remote, no suggestions')
+remoteEnabled = true
+
 // ------------------------------------------------------------- persistence
 
 await new Promise(resolve => setTimeout(resolve, 300))
@@ -261,11 +408,12 @@ assert.equal(saved.window.maximized, false, 'window geometry saved')
 
 // ------------------------------------------------------------- style contract
 
-for (const className of ['dfp-trigger', 'dfp-badge', 'dfp-window', 'dfp-titlebar', 'dfp-body', 'dfp-list', 'dfp-card', 'dfp-btn', 'dfp-textarea', 'dfp-notice', 'dfp-empty', 'dfp-resize']) {
+for (const className of ['dfp-trigger', 'dfp-badge', 'dfp-window', 'dfp-titlebar', 'dfp-body', 'dfp-list', 'dfp-card', 'dfp-btn', 'dfp-btn-primary', 'dfp-textarea', 'dfp-notice', 'dfp-empty', 'dfp-resize', 'dfp-suggest', 'dfp-suggest-row', 'dfp-card-foot', 'dfp-icon-btn', 'dfp-spin', 'dfp-more', 'dfp-count']) {
   assert.ok(source.includes(`.${className}`), `stylesheet defines .${className}`)
   assert.ok(source.includes(className), `markup uses ${className}`)
 }
 assert.ok(source.includes('pointerEvents'), 'layer opts out of pointer events')
+assert.ok(source.includes("resize:none"), 'textarea does not carry a second resize handle')
 assert.ok(!/\bimport\s/.test(source), 'client bundle has no ESM imports')
 assert.ok(!/<[a-z][a-z0-9]*[\s>]/i.test(source.replace(/`[\s\S]*?`/g, '')), 'no JSX in the bundle')
 

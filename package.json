@@ -1,6 +1,6 @@
 {
   "name": "dsh-plugin-deferred-prompts",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "Deferred prompts: a floating window where you keep prompts you do not want to forget and send any of them to the current chat with one click.",
   "license": "MIT",
   "author": "Doman_",

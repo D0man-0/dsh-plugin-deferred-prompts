@@ -4,6 +4,33 @@ All notable changes to this plugin are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## 1.1.0 - 2026-12-19
+
+### Added
+
+- `/` and `@` suggestions in the prompt editor, drawn from the same Host sources
+  the composer uses: slash commands at the start of the text; files, folders, and
+  sessions after `@`. Up/Down move, Enter/Tab insert, Escape closes, clicking a
+  row inserts; the textarea exposes listbox/active-descendant accessibility state.
+- Picking a command inserts `/name `; picking a file or session inserts the plain
+  mention text (quoted paths when needed); picking a folder inserts `@dir/` and
+  keeps the list open to descend.
+- Sending a line that starts with `/` on a regular chat now routes through the
+  composer's own submit, so slash commands execute like typed ones (plain
+  prompts still go through the Session prompt path).
+- A spinner and "Sending…" label on the send button while a prompt is in flight.
+
+### Changed
+
+- Long prompt text clamps to six lines with a "Show more" disclosure; the card's
+  edit and delete buttons are icon buttons with labels and tooltips.
+- The textarea grows with its content and no longer carries its own resize
+  handle, so the window corner is the only resize target.
+- Primary buttons use the host primary fill/inverted-label tokens for contrast in
+  both themes; the title count is a pill; the notice row is tinted and wraps;
+  focus rings and reduced-motion handling were added.
+- The prompt list window now persists its open state together with geometry.
+
 ## 1.0.0 - 2026-12-19
 
 ### Added

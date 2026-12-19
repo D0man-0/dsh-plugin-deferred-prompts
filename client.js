@@ -2,24 +2,26 @@
  * Deferred prompts, browser half.
  *
  * - `conversation.session.header.actions` hosts a bookmark trigger that toggles
- *   one floating window (the same frame behaviour as the subagent and job
- *   windows: drag, resize, maximize, close, remembered geometry).
- * - `shell.overlay` hosts that window. It keeps a personal list of prompts you
- *   do not want to forget; each entry sends to the chat in the main view with
- *   one click through the Session's own prompt path (`beginSubmission` +
- *   `prompt`), so the message arrives exactly like a typed one. Sending removes
- *   the entry and offers a short undo.
+ *   one floating window (drag, resize, maximize, close, remembered geometry).
+ * - `shell.overlay` hosts that window: a personal list of prompts you do not
+ *   want to forget. Each entry sends to the chat in the main view with one
+ *   click; plain text goes through the Session prompt path
+ *   (`beginSubmission` + `prompt`), while a line starting with `/` is routed
+ *   through the composer's own submit so commands execute like typed ones.
+ * - Typing `/` at the start of the draft or `@` anywhere offers the same
+ *   candidates the composer offers (host slash commands, files, folders,
+ *   sessions); picking inserts the plain mention text or the command name.
  *
- * The list lives in the browser's local storage, so it survives reloads and
- * restarts. Nothing is sent anywhere except the prompt you explicitly send.
+ * The list and the window geometry live in the browser's local storage, so
+ * they survive reloads and restarts. Nothing is sent anywhere except the prompt
+ * you explicitly send.
  */
 window.__ModuleLoader__.load({
   id: 'dsh-plugin-deferred-prompts',
   factory(require) {
     const React = require('react')
-    const { useCallback, useEffect, useMemo, useRef, useState } = React
+    const { useEffect, useRef, useState } = React
     const h = React.createElement
-    const Fragment = React.Fragment
 
     const NS = 'deferredPrompts'
     const STYLE_KEY = 'dsh-plugin-deferred-prompts/prompts.css'
@@ -29,6 +31,10 @@ window.__ModuleLoader__.load({
     const MIN_HEIGHT = 260
     const EDGE = 20
     const NOTICE_MS = 8000
+    const SUGGEST_DEBOUNCE_MS = 90
+    const SUGGEST_LIMIT = 12
+    const COMMAND_TTL_MS = 60000
+    const LISTBOX_ID = 'dfp-suggest-list'
 
     // ---------------------------------------------------------------- copy
 
@@ -41,12 +47,15 @@ window.__ModuleLoader__.load({
       'action.maximize': 'Maximize window',
       'action.restore': 'Restore window size',
       'action.send': 'Send',
+      'action.sending': 'Sending…',
       'action.edit': 'Edit',
       'action.delete': 'Delete',
       'action.save': 'Save',
       'action.cancel': 'Cancel',
       'action.add': 'Add prompt',
       'action.undo': 'Undo',
+      'action.showMore': 'Show more',
+      'action.showLess': 'Show less',
       'placeholder.add': 'Write a prompt to keep for later…',
       'placeholder.edit': 'Edit the prompt…',
       'editor.editing': 'Editing a saved prompt',
@@ -56,6 +65,10 @@ window.__ModuleLoader__.load({
       'notice.noChat': 'Open a chat to send this prompt.',
       'notice.failed': 'Could not send: {error}',
       'count': '{count} saved',
+      'suggest.label': 'Suggestions',
+      'suggest.loading': 'Loading…',
+      'suggest.noMatches': 'No matches',
+      'hint.ctrlEnter': 'Ctrl+Enter',
     }
 
     const ru = {
@@ -67,12 +80,15 @@ window.__ModuleLoader__.load({
       'action.maximize': 'Развернуть окно',
       'action.restore': 'Вернуть размер окна',
       'action.send': 'Отправить',
+      'action.sending': 'Отправка…',
       'action.edit': 'Изменить',
       'action.delete': 'Удалить',
       'action.save': 'Сохранить',
       'action.cancel': 'Отмена',
       'action.add': 'Добавить',
       'action.undo': 'Вернуть',
+      'action.showMore': 'Показать полностью',
+      'action.showLess': 'Свернуть',
       'placeholder.add': 'Напишите промпт, который не хотите забыть…',
       'placeholder.edit': 'Измените промпт…',
       'editor.editing': 'Редактирование сохранённого промпта',
@@ -82,6 +98,10 @@ window.__ModuleLoader__.load({
       'notice.noChat': 'Откройте чат, чтобы отправить этот промпт.',
       'notice.failed': 'Не удалось отправить: {error}',
       'count': 'сохранено: {count}',
+      'suggest.label': 'Подсказки',
+      'suggest.loading': 'Загрузка…',
+      'suggest.noMatches': 'Нет совпадений',
+      'hint.ctrlEnter': 'Ctrl+Enter',
     }
 
     const zh = {
@@ -93,12 +113,15 @@ window.__ModuleLoader__.load({
       'action.maximize': '最大化窗口',
       'action.restore': '恢复窗口大小',
       'action.send': '发送',
+      'action.sending': '发送中…',
       'action.edit': '编辑',
       'action.delete': '删除',
       'action.save': '保存',
       'action.cancel': '取消',
       'action.add': '添加',
       'action.undo': '撤销',
+      'action.showMore': '展开',
+      'action.showLess': '收起',
       'placeholder.add': '写下不想忘记的提示词…',
       'placeholder.edit': '编辑提示词…',
       'editor.editing': '正在编辑已保存的提示词',
@@ -108,6 +131,10 @@ window.__ModuleLoader__.load({
       'notice.noChat': '请先打开一个对话再发送。',
       'notice.failed': '发送失败：{error}',
       'count': '已保存：{count}',
+      'suggest.label': '建议',
+      'suggest.loading': '加载中…',
+      'suggest.noMatches': '没有匹配项',
+      'hint.ctrlEnter': 'Ctrl+Enter',
     }
 
     // --------------------------------------------------------------- styles
@@ -126,40 +153,64 @@ window.__ModuleLoader__.load({
 .dfp-titlebar:active{cursor:grabbing}
 .dfp-window[data-maximized] .dfp-titlebar,.dfp-window[data-maximized] .dfp-titlebar:active{cursor:default}
 .dfp-title{flex:none;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:13px;line-height:18px;color:var(--dsw-alias-label-primary)}
-.dfp-title-sub{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12px;line-height:16px;color:var(--dsw-alias-label-tertiary)}
+.dfp-count{flex:none;padding:1px 7px;border-radius:6px;background:var(--dsw-alias-interactive-bg-hover);font-size:11px;line-height:15px;color:var(--dsw-alias-label-tertiary);font-variant-numeric:tabular-nums;white-space:nowrap}
 .dfp-spacer{flex:1;min-width:8px}
 .dfp-win-btn{display:inline-flex;flex:none;align-items:center;justify-content:center;width:26px;height:26px;padding:0;border:0;border-radius:7px;background:transparent;color:var(--dsw-alias-label-tertiary);cursor:pointer}
 .dfp-win-btn:hover{background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary)}
 .dfp-win-btn:focus-visible{outline:2px solid var(--dsw-alias-state-business-primary);outline-offset:1px}
 .dfp-body{display:flex;flex:1;flex-direction:column;min-height:0}
-.dfp-notice{display:flex;flex:none;align-items:center;gap:8px;padding:6px 10px;border-bottom:1px solid var(--dsw-alias-border-l1);font-size:12px;line-height:16px;color:var(--dsw-alias-label-secondary)}
+.dfp-notice{display:flex;flex:none;align-items:center;gap:8px;padding:6px 10px;border-bottom:1px solid var(--dsw-alias-border-l1);background:var(--dsw-alias-bg-layer-2);font-size:12px;line-height:16px;color:var(--dsw-alias-label-secondary)}
 .dfp-notice[data-kind=error]{color:var(--dsw-alias-state-error-primary)}
 .dfp-notice[data-kind=sent]{color:var(--dsw-alias-state-success-primary)}
-.dfp-link{margin-left:auto;padding:2px 6px;border:0;border-radius:6px;background:transparent;color:var(--dsw-alias-link);font:inherit;font-size:12px;cursor:pointer}
+.dfp-notice-text{min-width:0;overflow-wrap:anywhere}
+.dfp-link{flex:none;margin-left:auto;padding:2px 6px;border:0;border-radius:6px;background:transparent;color:var(--dsw-alias-link);font:inherit;font-size:12px;cursor:pointer}
 .dfp-link:hover{background:var(--dsw-alias-interactive-bg-hover)}
 .dfp-list{flex:1;min-height:0;overflow-y:auto;overscroll-behavior:contain;padding:8px 10px}
-.dfp-card{box-sizing:border-box;margin-bottom:8px;padding:8px 10px;border:1px solid var(--dsw-alias-border-l2);border-radius:10px;background:var(--dsw-alias-bg-layer-2)}
+.dfp-card{box-sizing:border-box;margin-bottom:8px;padding:10px 10px 8px;border:1px solid var(--dsw-alias-border-l2);border-radius:10px;background:var(--dsw-alias-bg-layer-2)}
 .dfp-card:last-child{margin-bottom:0}
 .dfp-card[data-editing]{border-color:var(--dsw-alias-state-business-primary)}
-.dfp-text{max-height:180px;overflow-y:auto;white-space:pre-wrap;word-break:break-word;font-size:13px;line-height:18px;color:var(--dsw-alias-label-primary)}
-.dfp-card-actions{display:flex;flex-wrap:wrap;gap:6px;justify-content:flex-end;margin-top:8px}
-.dfp-btn{display:inline-flex;align-items:center;gap:5px;padding:5px 9px;border:0;border-radius:7px;background:transparent;color:var(--dsw-alias-label-secondary);font:inherit;font-size:12px;line-height:16px;cursor:pointer}
+.dfp-text{white-space:pre-wrap;word-break:break-word;overflow-wrap:anywhere;font-size:13px;line-height:18px;color:var(--dsw-alias-label-primary)}
+.dfp-text[data-clamped]{display:-webkit-box;-webkit-line-clamp:6;-webkit-box-orient:vertical;overflow:hidden}
+.dfp-more{align-self:flex-start;margin-top:4px;padding:0;border:0;background:transparent;color:var(--dsw-alias-link);font:inherit;font-size:12px;line-height:16px;cursor:pointer}
+.dfp-more:hover{text-decoration:underline}
+.dfp-more:focus-visible{outline:2px solid var(--dsw-alias-state-business-primary);outline-offset:2px;border-radius:3px}
+.dfp-card-foot{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:8px}
+.dfp-card-tools{display:flex;align-items:center;gap:4px}
+.dfp-icon-btn{display:inline-flex;align-items:center;justify-content:center;width:28px;height:28px;padding:0;border:0;border-radius:7px;background:transparent;color:var(--dsw-alias-label-tertiary);cursor:pointer}
+.dfp-icon-btn:hover{background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary)}
+.dfp-icon-btn:focus-visible{outline:2px solid var(--dsw-alias-state-business-primary);outline-offset:1px}
+.dfp-icon-btn .dfp-glyph{width:15px;height:15px}
+.dfp-icon-danger:hover{color:var(--dsw-alias-state-error-primary)}
+.dfp-btn{display:inline-flex;align-items:center;gap:6px;padding:6px 10px;border:0;border-radius:7px;background:transparent;color:var(--dsw-alias-label-secondary);font:inherit;font-size:12px;line-height:16px;cursor:pointer}
 .dfp-btn:hover{background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary)}
 .dfp-btn:focus-visible{outline:2px solid var(--dsw-alias-state-business-primary);outline-offset:1px}
-.dfp-btn:disabled{opacity:.5;cursor:default}
-.dfp-btn-primary{background:var(--dsw-alias-state-business-primary);color:var(--dsw-alias-label-on-color)}
-.dfp-btn-primary:hover{background:var(--dsw-alias-state-business-primary);color:var(--dsw-alias-label-on-color);filter:brightness(1.08)}
-.dfp-btn-danger:hover{color:var(--dsw-alias-state-error-primary)}
+.dfp-btn:disabled{opacity:.55;cursor:default}
+.dfp-btn-primary{background:var(--dsw-alias-button-primary-fill);color:var(--dsw-alias-label-primary-inverted)}
+.dfp-btn-primary:hover{background:var(--dsw-alias-button-primary-hover);color:var(--dsw-alias-label-primary-inverted)}
+.dfp-btn-primary:disabled:hover{background:var(--dsw-alias-button-primary-fill);color:var(--dsw-alias-label-primary-inverted)}
+.dfp-btn-send{justify-content:center;min-width:104px}
 .dfp-btn .dfp-glyph{width:14px;height:14px}
+.dfp-spin{display:inline-block;width:14px;height:14px;box-sizing:border-box;border:2px solid currentColor;border-right-color:transparent;border-radius:50%;animation:dfp-spin .7s linear infinite}
+@keyframes dfp-spin{to{transform:rotate(360deg)}}
 .dfp-empty{padding:18px 12px;text-align:center;font-size:12px;line-height:17px;color:var(--dsw-alias-label-tertiary)}
 .dfp-empty strong{display:block;margin-bottom:3px;font-size:13px;color:var(--dsw-alias-label-secondary)}
 .dfp-editor{display:flex;flex:none;flex-direction:column;gap:6px;padding:8px 10px 10px;border-top:1px solid var(--dsw-alias-border-l1);background:var(--dsw-alias-bg-layer-1)}
 .dfp-editing-hint{font-size:11px;line-height:15px;color:var(--dsw-alias-state-business-primary)}
-.dfp-textarea{box-sizing:border-box;width:100%;min-height:64px;max-height:200px;resize:vertical;padding:8px 9px;border:1px solid var(--dsw-alias-border-l3);border-radius:8px;background:var(--dsw-specific-input-major,var(--dsw-alias-bg-layer-2));color:var(--dsw-alias-label-primary);font:inherit;font-size:13px;line-height:18px}
+.dfp-textarea{box-sizing:border-box;width:100%;min-height:64px;max-height:180px;resize:none;overflow-y:auto;padding:8px 9px;border:1px solid var(--dsw-alias-border-l3);border-radius:8px;background:var(--dsw-specific-input-major,var(--dsw-alias-bg-layer-2));color:var(--dsw-alias-label-primary);font:inherit;font-size:13px;line-height:18px}
+.dfp-textarea::placeholder{color:var(--dsw-alias-label-tertiary)}
 .dfp-textarea:focus{outline:2px solid var(--dsw-alias-state-business-primary);outline-offset:-1px}
 .dfp-editor-foot{display:flex;align-items:center;justify-content:flex-end;gap:8px}
+.dfp-suggest{display:flex;flex-direction:column;max-height:180px;overflow-y:auto;overscroll-behavior:contain;padding:4px;border:1px solid var(--dsw-alias-border-l2);border-radius:8px;background:var(--dsw-alias-bg-layer-2)}
+.dfp-suggest-row{display:flex;align-items:center;gap:8px;width:100%;box-sizing:border-box;padding:6px 8px;border:0;border-radius:6px;background:transparent;color:var(--dsw-alias-label-primary);font:inherit;font-size:12px;line-height:16px;text-align:left;cursor:pointer}
+.dfp-suggest-row:hover,.dfp-suggest-row[data-active]{background:var(--dsw-alias-interactive-bg-hover)}
+.dfp-suggest-row .dfp-glyph{flex:none;width:14px;height:14px;color:var(--dsw-alias-menu-icon,var(--dsw-alias-label-tertiary))}
+.dfp-suggest-slash{flex:none;display:inline-flex;align-items:center;justify-content:center;width:14px;height:14px;font-family:var(--dsh-font-family-code,ui-monospace,SFMono-Regular,Menlo,Consolas,monospace);font-size:13px;line-height:14px;color:var(--dsw-alias-menu-icon,var(--dsw-alias-label-tertiary))}
+.dfp-suggest-label{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.dfp-suggest-detail{flex:none;max-width:55%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-align:right;font-size:11px;line-height:15px;color:var(--dsw-alias-label-tertiary)}
+.dfp-suggest-empty{padding:8px;font-size:12px;line-height:16px;color:var(--dsw-alias-label-tertiary);text-align:center}
 .dfp-resize{position:absolute;right:0;bottom:0;width:16px;height:16px;cursor:nwse-resize;touch-action:none}
 .dfp-resize::after{content:'';position:absolute;right:4px;bottom:4px;width:7px;height:7px;border-right:1.5px solid var(--dsw-alias-label-dimmed);border-bottom:1.5px solid var(--dsw-alias-label-dimmed);border-radius:0 0 2px 0}
+@media (prefers-reduced-motion: reduce){.dfp-spin{animation:none}}
 `
 
     /** Mount the stylesheet once for any number of entries. */
@@ -210,6 +261,30 @@ window.__ModuleLoader__.load({
       const x = Math.max(margin, viewportWidth - width - EDGE)
       const y = Math.max(margin, EDGE)
       return { x, y, width, height, maximized: viewportWidth < 620 }
+    }
+
+    /** Active `/` or `@` token at the caret, mirroring the composer's grammar. */
+    function activeToken(text, caret) {
+      const before = text.slice(0, caret)
+      const slash = /^\/([^\s]*)$/u.exec(before)
+      if (slash !== null) return { trigger: '/', query: slash[1], start: 0, end: caret, quoted: false }
+      const quoted = /(?:^|\s)(@"([^"]*))$/u.exec(before)
+      if (quoted !== null) return { trigger: '@', query: quoted[2], start: caret - quoted[1].length, end: caret, quoted: true }
+      const plain = /(?:^|\s)(@([^\s]*))$/u.exec(before)
+      if (plain !== null) return { trigger: '@', query: plain[2], start: caret - plain[1].length, end: caret, quoted: false }
+      return null
+    }
+
+    /** Same text the composer's clipboard projection puts into a sent prompt. */
+    function fileMentionFor(candidate, preserveQuote) {
+      const raw = typeof candidate?.path === 'string' ? candidate.path : ''
+      if (raw === '') return undefined
+      const path = candidate.kind === 'directory' ? `${raw.replace(/\/+$/u, '')}/` : raw
+      if (/[\u0000-\u001f\u007f-\u009f"]/u.test(path)) return undefined
+      const quoted = preserveQuote === true || /\s/u.test(path)
+      if (!quoted) return `@${path}`
+      if (candidate.kind === 'directory') return `@"${path}`
+      return `@"${path}"`
     }
 
     // ------------------------------------------------------------- storage
@@ -292,12 +367,13 @@ window.__ModuleLoader__.load({
 
     /**
      * Prompt and window operations shared by the trigger and the window.
-     * @param {any} ctx - client root context (sessions).
+     * @param {any} ctx - client root context (sessions and remote gateway).
      * @param {{getSnapshot: () => any, set: (next: any) => void}} store - state store.
      */
     function createApi(ctx, store) {
       const read = () => store.getSnapshot()
       const setWindow = patch => store.set({ ...read(), window: { ...read().window, ...patch } })
+      const commandCache = new Map()
 
       const open = () => {
         const state = read()
@@ -344,10 +420,169 @@ window.__ModuleLoader__.load({
         store.set({ ...state, prompts: [prompt, ...state.prompts] })
       }
 
+      const remoteOf = () => {
+        try {
+          return ctx.get?.('remote')
+        } catch (_unavailable) {
+          return undefined
+        }
+      }
+
+      const call = (fn) => {
+        try {
+          const value = fn()
+          if (value !== null && typeof value === 'object' && typeof value.then === 'function') {
+            return value.catch(() => null)
+          }
+          return Promise.resolve(value === undefined ? null : value)
+        } catch (_unavailable) {
+          return Promise.resolve(null)
+        }
+      }
+
+      const isSubagent = (sessionId) => {
+        try {
+          return ctx.sessions.subagentAddress(sessionId) !== undefined
+        } catch (_unavailable) {
+          return false
+        }
+      }
+
+      const commandsOf = async (remote, sessionId) => {
+        if (isSubagent(sessionId)) return []
+        const cached = commandCache.get(String(sessionId))
+        if (cached !== undefined && Date.now() - cached.at < COMMAND_TTL_MS) return cached.list
+        const result = await call(() => remote.commands?.list?.(sessionId))
+        if (result === null || result.ok !== true) return []
+        const list = Array.isArray(result.value) ? result.value : []
+        commandCache.set(String(sessionId), { list, at: Date.now() })
+        return list
+      }
+
       /**
-       * Send one prompt into a Session through the same path the composer uses:
-       * register the local echo, then call the Session's prompt with its request
-       * id. Queue mode appends a turn instead of interrupting the running one.
+       * Candidates for one `/` or `@` token, from the same host sources the
+       * composer's suggestion menu reads.
+       * @param {string | undefined} sessionId - viewed chat.
+       * @param {{trigger: string, query: string, quoted?: boolean}} token - active token.
+       * @param {AbortSignal | undefined} signal - cancellation of a superseded request.
+       * @returns {Promise<Array<{key: string, kind: string, label: string, detail: string, mention?: string, name?: string}>>}
+       */
+      const suggest = async (sessionId, token, signal) => {
+        if (sessionId === undefined || sessionId === null) return []
+        const remote = remoteOf()
+        if (remote === undefined || remote === null) return []
+        if (token.trigger === '/') {
+          const list = await commandsOf(remote, sessionId)
+          if (signal?.aborted === true) return []
+          const query = String(token.query ?? '').toLowerCase()
+          const prefix = []
+          const contains = []
+          for (const item of list) {
+            if (item === null || typeof item !== 'object' || typeof item.name !== 'string') continue
+            const name = item.name.toLowerCase()
+            if (query === '' || name.startsWith(query)) prefix.push(item)
+            else if (name.includes(query)) contains.push(item)
+          }
+          return [...prefix, ...contains].slice(0, SUGGEST_LIMIT).map(item => ({
+            key: `c:${item.name}`,
+            kind: 'command',
+            label: `/${item.name}`,
+            detail: typeof item.description === 'string' ? item.description : '',
+            name: item.name,
+          }))
+        }
+        const quoted = token.quoted === true
+        const filesPromise = call(() => remote.fileReferences?.list?.(sessionId, token.query, signal))
+        const sessionsPromise = quoted
+          ? Promise.resolve(null)
+          : call(() => remote.sessionReferenceResolver?.candidates?.(sessionId, token.query, signal))
+        const [filesResult, sessionsResult] = await Promise.all([filesPromise, sessionsPromise])
+        if (signal?.aborted === true) return []
+        const rows = []
+        const fileValue = filesResult !== null && filesResult.ok === true && Array.isArray(filesResult.value)
+          ? filesResult.value
+          : []
+        for (const candidate of fileValue) {
+          if (candidate === null || typeof candidate !== 'object') continue
+          const mention = fileMentionFor(candidate, quoted)
+          if (mention === undefined) continue
+          const directory = candidate.kind === 'directory'
+          const path = String(candidate.path)
+          const slash = path.lastIndexOf('/')
+          rows.push({
+            key: `f:${candidate.kind}:${path}`,
+            kind: directory ? 'directory' : 'file',
+            label: `${path.slice(slash + 1)}${directory ? '/' : ''}`,
+            detail: slash < 0 ? '' : path.slice(0, slash),
+            mention,
+          })
+          if (rows.length >= SUGGEST_LIMIT) break
+        }
+        const sessionValue = sessionsResult !== null && sessionsResult.ok === true && Array.isArray(sessionsResult.value)
+          ? sessionsResult.value
+          : []
+        for (const candidate of sessionValue) {
+          if (candidate === null || typeof candidate !== 'object') continue
+          if (typeof candidate.mention !== 'string' || candidate.mention === '') continue
+          const label = typeof candidate.displayTitle === 'string' && candidate.displayTitle !== ''
+            ? candidate.displayTitle
+            : (typeof candidate.label === 'string' && candidate.label !== '' ? candidate.label : String(candidate.sessionId))
+          rows.push({
+            key: `s:${candidate.sessionId}`,
+            kind: 'session',
+            label,
+            detail: candidate.sameWorkspace === true || typeof candidate.cwd !== 'string' ? '' : candidate.cwd,
+            mention: candidate.mention,
+          })
+          if (rows.length >= SUGGEST_LIMIT) break
+        }
+        return rows.slice(0, SUGGEST_LIMIT)
+      }
+
+      /** Route a `/` command line through the composer's own submit. */
+      const sendCommand = (sessionId, line) => {
+        let input
+        try {
+          const actx = ctx.sessions.binding(sessionId)?.ctx
+          const conversation = actx?.get?.('conversation')
+          input = conversation?.input?.for?.(actx)
+        } catch (_unavailable) {
+          input = undefined
+        }
+        if (input === undefined || input === null) return null
+        let previous = ''
+        try { previous = String(input.state.getSnapshot().draft ?? '') } catch (_unavailable) { previous = '' }
+        try {
+          input.setDraft(line)
+          input.submit('queue', 'click')
+        } catch (error) {
+          return { ok: false, code: 'failed', error: String(error?.message ?? error) }
+        }
+        if (previous !== '') restoreDraftLater(input, previous)
+        return { ok: true }
+      }
+
+      const restoreDraftLater = (input, previous) => {
+        const started = Date.now()
+        const tick = () => {
+          let state
+          try { state = input.state.getSnapshot() } catch (_unavailable) { return }
+          if (state.phase === 'plain') {
+            // Only put the draft back when the command finished on an empty input;
+            // a pending claim or popup owns the composer now.
+            try { if (state.draft === '') input.setDraft(previous) } catch (_unavailable) {}
+            return
+          }
+          if (Date.now() - started < 2000) setTimeout(tick, 100)
+        }
+        setTimeout(tick, 100)
+      }
+
+      /**
+       * Send one prompt into a Session. Plain text goes through the same path
+       * the composer uses (local echo, then the Session's prompt with its
+       * request id). A line starting with `/` on a non-subagent chat is handed
+       * to the composer's submit so its command adjudication runs.
        * @param {string | undefined} sessionId - target Session.
        * @param {string} text - prompt text.
        * @returns {Promise<{ok: true} | {ok: false, code: string, error?: string}>}
@@ -363,6 +598,13 @@ window.__ModuleLoader__.load({
         }
         const session = binding?.session
         if (session === undefined || session === null) return { ok: false, code: 'no-chat' }
+
+        const line = text.trim()
+        if (line.startsWith('/') && !isSubagent(sessionId)) {
+          const viaComposer = sendCommand(sessionId, line)
+          if (viaComposer !== null) return viaComposer
+        }
+
         let submission
         try {
           submission = session.beginSubmission({ mode: 'queue', text, attachments: [] })
@@ -383,7 +625,7 @@ window.__ModuleLoader__.load({
         }
       }
 
-      return { open, close, toggle, addPrompt, updatePrompt, removePrompt, restorePrompt, sendPrompt, setWindow }
+      return { open, close, toggle, addPrompt, updatePrompt, removePrompt, restorePrompt, sendPrompt, suggest, setWindow }
     }
 
     // ---------------------------------------------------------------- icons
@@ -425,6 +667,34 @@ window.__ModuleLoader__.load({
       )
     }
 
+    function IconFile() {
+      return h('svg', {
+        className: 'dfp-glyph', viewBox: '0 0 16 16', fill: 'none',
+        stroke: 'currentColor', strokeWidth: 1.3, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': true,
+      },
+        h('path', { d: 'M4.2 2.2h5l2.6 2.6v9H4.2z' }),
+        h('path', { d: 'M9.2 2.2v2.8h2.6' }),
+      )
+    }
+
+    function IconFolder() {
+      return h('svg', {
+        className: 'dfp-glyph', viewBox: '0 0 16 16', fill: 'none',
+        stroke: 'currentColor', strokeWidth: 1.3, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': true,
+      },
+        h('path', { d: 'M2.4 4.2h4l1.2 1.4h6v7.2H2.4z' }),
+      )
+    }
+
+    function IconChat() {
+      return h('svg', {
+        className: 'dfp-glyph', viewBox: '0 0 16 16', fill: 'none',
+        stroke: 'currentColor', strokeWidth: 1.3, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': true,
+      },
+        h('path', { d: 'M2.6 3.4h10.8v7.2H7.8L4.8 13.2v-2.6H2.6z' }),
+      )
+    }
+
     function IconClose() {
       return h('svg', {
         className: 'dfp-glyph', viewBox: '0 0 16 16', fill: 'none',
@@ -452,12 +722,64 @@ window.__ModuleLoader__.load({
       )
     }
 
+    function SuggestionGlyph({ kind }) {
+      if (kind === 'command') return h('span', { className: 'dfp-suggest-slash', 'aria-hidden': true }, '/')
+      if (kind === 'directory') return h(IconFolder)
+      if (kind === 'session') return h(IconChat)
+      return h(IconFile)
+    }
+
+    // -------------------------------------------------------------- the cards
+
+    /** One saved prompt: text (long ones clamp behind a disclosure) plus actions. */
+    function PromptCard(props) {
+      const { prompt, editing, sending, t, onEdit, onDelete, onSend } = props
+      const [expanded, setExpanded] = useState(false)
+      const long = prompt.text.length > 420 || prompt.text.split('\n').length > 8
+      return h('article', {
+        className: 'dfp-card',
+        'data-editing': editing ? '' : undefined,
+      },
+        h('div', { className: 'dfp-text', 'data-clamped': long && !expanded ? '' : undefined }, prompt.text),
+        long
+          ? h('button', {
+            type: 'button',
+            className: 'dfp-more',
+            onClick: () => { setExpanded(value => !value) },
+          }, expanded ? t('action.showLess') : t('action.showMore'))
+          : null,
+        h('div', { className: 'dfp-card-foot' },
+          h('div', { className: 'dfp-card-tools' },
+            h('button', {
+              type: 'button',
+              className: 'dfp-icon-btn',
+              title: t('action.edit'),
+              'aria-label': t('action.edit'),
+              onClick: onEdit,
+            }, h(IconPencil)),
+            h('button', {
+              type: 'button',
+              className: 'dfp-icon-btn dfp-icon-danger',
+              title: t('action.delete'),
+              'aria-label': t('action.delete'),
+              onClick: onDelete,
+            }, h(IconTrash))),
+          h('button', {
+            type: 'button',
+            className: 'dfp-btn dfp-btn-primary dfp-btn-send',
+            title: t('action.send'),
+            'aria-busy': sending ? true : undefined,
+            disabled: sending,
+            onClick: onSend,
+          },
+            sending ? h('span', { className: 'dfp-spin', 'aria-hidden': true }) : h(IconSend),
+            sending ? t('action.sending') : t('action.send'))))
+    }
+
     // -------------------------------------------------------------- the body
 
     /**
-     * Prompt list plus the editor. Sending runs `api.sendPrompt` against the
-     * chat in the main view; on success the entry leaves the list and the
-     * notice keeps it for a short undo.
+     * Prompt list, editor with `/` and `@` suggestions, and the send logic.
      */
     function PromptsBody(props) {
       const { prompts, chatId, api, t } = props
@@ -465,7 +787,11 @@ window.__ModuleLoader__.load({
       const [editingId, setEditingId] = useState(null)
       const [sendingId, setSendingId] = useState(null)
       const [notice, setNotice] = useState(null)
+      const [suggestion, setSuggestion] = useState(null)
       const editorRef = useRef(null)
+      const timerRef = useRef(undefined)
+      const abortRef = useRef(undefined)
+      const seqRef = useRef(0)
 
       useEffect(() => {
         if (notice === null) return undefined
@@ -473,7 +799,112 @@ window.__ModuleLoader__.load({
         return () => { clearTimeout(timer) }
       }, [notice])
 
+      useEffect(() => () => {
+        if (timerRef.current !== undefined) clearTimeout(timerRef.current)
+        abortRef.current?.abort?.()
+      }, [])
+
+      // The textarea grows with its content: the window corner is the only resize handle.
+      useEffect(() => {
+        const element = editorRef.current
+        if (element === null) return
+        element.style.height = 'auto'
+        element.style.height = `${Math.min(element.scrollHeight, 180)}px`
+      }, [draft])
+
+      // Another chat means other commands and references.
+      useEffect(() => {
+        if (timerRef.current !== undefined) { clearTimeout(timerRef.current); timerRef.current = undefined }
+        seqRef.current += 1
+        abortRef.current?.abort?.()
+        abortRef.current = undefined
+        setSuggestion(null)
+      }, [chatId])
+
+      const closeSuggestion = () => {
+        if (timerRef.current !== undefined) { clearTimeout(timerRef.current); timerRef.current = undefined }
+        seqRef.current += 1
+        abortRef.current?.abort?.()
+        abortRef.current = undefined
+        setSuggestion(null)
+      }
+
+      const requestSuggestions = (token) => {
+        if (timerRef.current !== undefined) clearTimeout(timerRef.current)
+        const seq = ++seqRef.current
+        setSuggestion({ ...token, rows: [], index: 0, loading: true })
+        timerRef.current = setTimeout(async () => {
+          timerRef.current = undefined
+          abortRef.current?.abort?.()
+          const controller = typeof AbortController === 'function' ? new AbortController() : undefined
+          abortRef.current = controller
+          let rows = []
+          try {
+            rows = await api.suggest(chatId, { trigger: token.trigger, query: token.query, quoted: token.quoted === true }, controller?.signal)
+          } catch (_unavailable) {
+            rows = []
+          }
+          if (seq !== seqRef.current) return
+          setSuggestion(current => (current === null ? current : { ...current, rows, index: 0, loading: false }))
+        }, SUGGEST_DEBOUNCE_MS)
+      }
+
+      const refreshFrom = (value, caret) => {
+        const token = activeToken(value, caret)
+        if (token === null || chatId === undefined) {
+          closeSuggestion()
+          return
+        }
+        requestSuggestions(token)
+      }
+
+      const onDraftChange = (event) => {
+        const value = event.target.value
+        setDraft(value)
+        refreshFrom(value, event.target.selectionStart ?? value.length)
+      }
+
+      const onDraftSelect = (event) => {
+        if (typeof document !== 'undefined' && document.activeElement !== event.target) return
+        refreshFrom(event.target.value, event.target.selectionStart ?? event.target.value.length)
+      }
+
+      const moveSuggestion = (delta) => {
+        setSuggestion((current) => {
+          if (current === null || current.rows.length === 0) return current
+          const count = current.rows.length
+          return { ...current, index: (current.index + delta + count) % count }
+        })
+      }
+
+      const pickSuggestion = (row) => {
+        const current = suggestion
+        if (current === null || row === undefined) return
+        const value = draft
+        const before = value.slice(0, current.start)
+        const after = value.slice(current.end)
+        let insert
+        if (row.kind === 'command') insert = `/${row.name} `
+        else if (row.kind === 'directory') insert = row.mention
+        else insert = `${row.mention} `
+        const next = before + insert + after
+        const caret = before.length + insert.length
+        setDraft(next)
+        if (row.kind === 'directory') refreshFrom(next, caret)
+        else closeSuggestion()
+        const place = () => {
+          const element = editorRef.current
+          if (element === null) return
+          element.focus()
+          element.setSelectionRange(caret, caret)
+          element.scrollTop = element.scrollHeight
+        }
+        if (typeof requestAnimationFrame === 'function') requestAnimationFrame(place)
+        else setTimeout(place, 0)
+      }
+
       const startEdit = (prompt) => {
+        closeSuggestion()
         setEditingId(prompt.id)
         setDraft(prompt.text)
         setNotice(null)
@@ -485,6 +916,7 @@ window.__ModuleLoader__.load({
       }
 
       const cancelEdit = () => {
+        closeSuggestion()
         setEditingId(null)
         setDraft('')
       }
@@ -492,6 +924,7 @@ window.__ModuleLoader__.load({
       const saveDraft = () => {
         const text = draft.trim()
         if (text === '') return
+        closeSuggestion()
         if (editingId === null) api.addPrompt(text)
         else api.updatePrompt(editingId, text)
         setEditingId(null)
@@ -525,17 +958,32 @@ window.__ModuleLoader__.load({
         if (event.key === 'Enter' && (event.ctrlKey || event.metaKey)) {
           event.preventDefault()
           saveDraft()
-        } else if (event.key === 'Escape' && editingId !== null) {
+          return
+        }
+        if (suggestion !== null) {
+          if (event.key === 'ArrowDown') { event.preventDefault(); moveSuggestion(1); return }
+          if (event.key === 'ArrowUp') { event.preventDefault(); moveSuggestion(-1); return }
+          if ((event.key === 'Enter' || event.key === 'Tab') && suggestion.rows.length > 0) {
+            event.preventDefault()
+            pickSuggestion(suggestion.rows[Math.min(suggestion.index, suggestion.rows.length - 1)])
+            return
+          }
+          if (event.key === 'Escape') { event.preventDefault(); closeSuggestion(); return }
+        }
+        if (event.key === 'Escape' && editingId !== null) {
           event.preventDefault()
           cancelEdit()
         }
       }
 
+      const suggestionOpen = suggestion !== null
+      const activeRow = suggestionOpen ? suggestion.rows[suggestion.index] : undefined
+
       return h('div', { className: 'dfp-body' },
         notice === null
           ? null
           : h('div', { className: 'dfp-notice', 'data-kind': notice.kind, role: 'status' },
-            h('span', null, notice.text),
+            h('span', { className: 'dfp-notice-text' }, notice.text),
             notice.undo === undefined
               ? null
               : h('button', { type: 'button', className: 'dfp-link', onClick: undo }, t('action.undo'))),
@@ -544,33 +992,44 @@ window.__ModuleLoader__.load({
             ? h('div', { className: 'dfp-empty' },
               h('strong', null, t('empty.title')),
               t('empty.hint'))
-            : prompts.map(prompt => h('article', {
+            : prompts.map(prompt => h(PromptCard, {
               key: prompt.id,
-              className: 'dfp-card',
-              'data-editing': editingId === prompt.id ? '' : undefined,
-            },
-              h('div', { className: 'dfp-text' }, prompt.text),
-              h('div', { className: 'dfp-card-actions' },
-                h('button', {
-                  type: 'button',
-                  className: 'dfp-btn',
-                  title: t('action.edit'),
-                  onClick: () => { startEdit(prompt) },
-                }, h(IconPencil), t('action.edit')),
-                h('button', {
-                  type: 'button',
-                  className: 'dfp-btn dfp-btn-danger',
-                  title: t('action.delete'),
-                  onClick: () => { api.removePrompt(prompt.id); if (editingId === prompt.id) cancelEdit() },
-                }, h(IconTrash), t('action.delete')),
-                h('button', {
-                  type: 'button',
-                  className: 'dfp-btn dfp-btn-primary',
-                  title: t('action.send'),
-                  disabled: sendingId === prompt.id,
-                  onClick: () => { void send(prompt) },
-                }, h(IconSend), t('action.send')))))),
+              prompt,
+              editing: editingId === prompt.id,
+              sending: sendingId === prompt.id,
+              t,
+              onEdit: () => { startEdit(prompt) },
+              onDelete: () => { api.removePrompt(prompt.id); if (editingId === prompt.id) cancelEdit() },
+              onSend: () => { void send(prompt) },
+            }))),
         h('div', { className: 'dfp-editor' },
+          suggestionOpen
+            ? h('div', {
+              className: 'dfp-suggest',
+              role: 'listbox',
+              id: LISTBOX_ID,
+              'aria-label': t('suggest.label'),
+            },
+              suggestion.rows.length === 0
+                ? h('div', { className: 'dfp-suggest-empty' },
+                  suggestion.loading === true ? t('suggest.loading') : t('suggest.noMatches'))
+                : suggestion.rows.map((row, index) => h('button', {
+                  key: row.key,
+                  type: 'button',
+                  role: 'option',
+                  id: `dfp-suggest-option-${index}`,
+                  'aria-selected': index === suggestion.index,
+                  className: 'dfp-suggest-row',
+                  'data-active': index === suggestion.index ? '' : undefined,
+                  onMouseDown: (event) => { event.preventDefault(); pickSuggestion(row) },
+                  onMouseEnter: () => {
+                    setSuggestion(current => (current !== null && current.index !== index ? { ...current, index } : current))
+                  },
+                },
+                  h(SuggestionGlyph, { kind: row.kind }),
+                  h('span', { className: 'dfp-suggest-label' }, row.label),
+                  row.detail === '' ? null : h('span', { className: 'dfp-suggest-detail', title: row.detail }, row.detail))))
+            : null,
           editingId === null ? null : h('div', { className: 'dfp-editing-hint' }, t('editor.editing')),
           h('textarea', {
             ref: editorRef,
@@ -579,8 +1038,16 @@ window.__ModuleLoader__.load({
             rows: 3,
             placeholder: editingId === null ? t('placeholder.add') : t('placeholder.edit'),
             'aria-label': editingId === null ? t('placeholder.add') : t('placeholder.edit'),
-            onChange: event => { setDraft(event.target.value) },
+            role: 'combobox',
+            'aria-autocomplete': 'list',
+            'aria-haspopup': 'listbox',
+            'aria-expanded': suggestionOpen,
+            'aria-controls': suggestionOpen ? LISTBOX_ID : undefined,
+            'aria-activedescendant': activeRow === undefined ? undefined : `dfp-suggest-option-${suggestion.index}`,
+            onChange: onDraftChange,
+            onSelect: onDraftSelect,
             onKeyDown: onEditorKeyDown,
+            onBlur: () => { closeSuggestion() },
           }),
           h('div', { className: 'dfp-editor-foot' },
             editingId === null
@@ -589,6 +1056,7 @@ window.__ModuleLoader__.load({
             h('button', {
               type: 'button',
               className: 'dfp-btn dfp-btn-primary',
+              title: t('hint.ctrlEnter'),
               disabled: draft.trim() === '',
               onClick: saveDraft,
             }, editingId === null ? t('action.add') : t('action.save')))))
@@ -718,7 +1186,7 @@ window.__ModuleLoader__.load({
           h('span', { className: 'dfp-title' }, t('window.title')),
           prompts.length === 0
             ? null
-            : h('span', { className: 'dfp-title-sub' }, t('count', { count: prompts.length })),
+            : h('span', { className: 'dfp-count' }, t('count', { count: prompts.length })),
           h('span', { className: 'dfp-spacer' }),
           h('button', {
             type: 'button',

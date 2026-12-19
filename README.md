@@ -23,25 +23,51 @@ The browser bundle is plain `client.js`; nothing is compiled.
 1. In any chat, press the **bookmark button** in the chat header (after the
    subagent and background-job buttons). Its badge counts the saved prompts.
 2. Write a prompt in the field at the bottom and press **Add prompt** (or
-   `Ctrl+Enter`). It joins the list; **Edit** loads it back into the field,
-   **Delete** removes it.
-3. Press **Send** on a prompt: it goes to the chat open in the main view as a
-   queued message, exactly like a typed prompt. The entry leaves the list and a
-   short notice offers **Undo**.
+   `Ctrl+Enter`). It joins the list; the pencil loads it back into the field,
+   the trash removes it. Long prompts clamp behind **Show more**.
+3. Press **Send** on a prompt: it goes to the chat open in the main view. Plain
+   text arrives as a queued message, exactly like a typed prompt. A line that
+   starts with `/` is submitted through the composer, so slash commands
+   (`/compact`, `/model`, ...) run the same way they do when typed in the chat.
+   After a successful send the entry leaves the list and a short notice offers
+   **Undo**.
 
-The window is draggable, resizable, maximizable (button or double-click on the
-title), and closes with the cross. Its geometry and the prompt list are stored
-in the browser's local storage, so both survive reloads and restarts; the window
-stays open while you move between chats, and every send targets the chat that is
-current at that moment.
+The window is draggable, resizable (the bottom-right corner is the only resize
+handle; the text field grows with its content), maximizable (button or
+double-click on the title), and closes with the cross. Its geometry and the
+prompt list are stored in the browser's local storage, so both survive reloads
+and restarts; the window stays open while you move between chats, and every send
+targets the chat that is current at that moment.
+
+### `/` and `@` suggestions
+
+While you type, the editor offers the same candidates the composer offers:
+
+- `/` at the start of the text lists the chat's host slash commands, name first
+  and description right-aligned; picking inserts `/name `;
+- `@` anywhere after a space lists files, folders, and sessions from the Host;
+  picking inserts the plain mention text (`@path`, `@"path with spaces"`,
+  `@[title](dsh-session:...)`). A folder inserts its `@dir/` mention and keeps
+  the list open so you can descend another level.
+
+`Up`/`Down` move the highlight, `Enter` or `Tab` inserts, `Escape` closes the
+list, and clicking a row inserts it. A line starting with `/` followed by
+arguments (like `/goal ...`) is left alone, as in the chat.
+
+Suggestions need the Web GUI's Host gateway (`remote`); without it the window
+works as usual and the list simply stays empty.
 
 ## Limits
 
 - The list is global (one list for all chats) and local to this browser profile.
-- Prompts are sent through the Session prompt path, not the composer's command
-  adjudication: a prompt that starts with `/` is sent as plain text, not run as a
-  command.
-- While a prompt is being sent, only one send at a time is allowed.
+- Command lines execute through the composer's submit, which briefly uses the
+  chat's composer input: a draft you had there is restored when the command
+  finishes on an empty input, but a command that leaves a claim or popup open
+  (for example `/model`) keeps the composer for itself.
+- Suggestions reuse the composer's candidate sources, not its chip rendering:
+  the text field holds plain `@...` mention text. A subagent chat has no command
+  list, so a `/` line there is sent as a plain prompt.
+- Only one prompt is sent at a time.
 - These are in-app windows, not operating-system windows: they cannot be moved
   outside the application frame.
 
@@ -61,21 +87,46 @@ again.
 1. В любом чате нажмите кнопку-закладку в заголовке (после кнопок субагентов и
    фоновых задач). Счётчик на ней — сколько промптов сохранено.
 2. Напишите промпт в поле внизу и нажмите «Добавить» (или `Ctrl+Enter`). Он
-   появится в списке; «Изменить» вернёт его в поле, «Удалить» — уберёт.
+   появится в списке; карандаш вернёт его в поле, корзина — уберёт. Длинный
+   текст сворачивается под «Показать полностью».
 3. Нажмите «Отправить» у нужного промпта: он уйдёт в чат, открытый в основном
-   виде, как обычное сообщение в очередь. Запись исчезнет из списка, и ненадолго
-   появится «Вернуть».
+   виде. Обычный текст — как сообщение в очередь, словно набранное вручную.
+   Строка, начинающаяся с `/`, отправляется через композер, поэтому команды
+   (`/compact`, `/model`, …) выполняются так же, как при вводе в чате. После
+   успешной отправки запись исчезает из списка и ненадолго появляется «Вернуть».
 
-Окно перетаскивается, меняет размер, разворачивается (кнопкой или двойным
-кликом по заголовку) и закрывается крестиком. Геометрия и список промптов
-хранятся в локальном хранилище браузера и переживают перезагрузку и перезапуск;
-окно остаётся открытым при переходе между чатами, а отправка всегда идёт в чат,
-открытый в этот момент.
+Окно перетаскивается, меняет размер (правый нижний угол — единственный
+маркер изменения размера, поле ввода растёт по содержимому), разворачивается
+(кнопкой или двойным кликом по заголовку) и закрывается крестиком. Геометрия и
+список промптов хранятся в локальном хранилище браузера и переживают
+перезагрузку и перезапуск; окно остаётся открытым при переходе между чатами, а
+отправка всегда идёт в чат, открытый в этот момент.
+
+### Подсказки `/` и `@`
+
+Во время ввода редактор предлагает те же кандидаты, что и композер:
+
+- `/` в начале текста — слэш-команды чата (название слева, описание справа);
+  выбор вставляет `/name `;
+- `@` после пробела — файлы, папки и сессии с хоста; выбор вставляет обычный
+  текст упоминания (`@path`, `@"path with spaces"`, `@[title](dsh-session:...)`).
+  Папка вставляет `@dir/` и оставляет список открытым, чтобы спуститься ниже.
+
+`Up`/`Down` двигают выделение, `Enter` или `Tab` вставляют, `Escape` закрывает
+список, клик по строке тоже вставляет. Строка с `/` и аргументами (например
+`/goal ...`) не перехватывается, как и в чате.
+
+Подсказки требуют шлюз хоста (сервис `remote`); без него окно работает как
+обычно, а список остаётся пустым.
 
 Ограничения: список общий для всех чатов и локальный для этого браузера;
-промпты отправляются путём сессии, а не через разбор команд композера — промпт,
-начинающийся с `/`, уйдёт обычным текстом; одновременно отправляется только
-один промпт; это окно внутри приложения, не окно ОС.
+команды выполняются через отправку композера — черновик в нём восстанавливается,
+если команда завершилась на пустом вводе, но команда, оставившая claim или
+попап (например `/model`), забирает композер себе; подсказки повторяют
+источники кандидатов, а не чипы композера — в поле лежит обычный текст `@...`;
+в чате субагента команд нет, поэтому строка с `/` уйдёт обычным промптом;
+одновременно отправляется только один промпт; это окно внутри приложения, не
+окно ОС.
 
 ## Development
 
@@ -84,9 +135,10 @@ npm test
 ```
 
 Runs `tests/client.mjs`: it loads the browser bundle in a VM with fake React,
-Client context, and Session services, then checks slot registrations, dictionary
-parity, prompt editing, window state, persistence, and the send path
-(`beginSubmission` + `prompt`, error and no-chat handling). No browser needed.
+Client context, Session, and remote services, then checks slot registrations,
+dictionary parity, prompt editing, window state, persistence, the `/` and `@`
+candidate queries, the send paths (plain prompt, composer-routed command, and
+their failures). No browser needed.
 
 ## License
 
