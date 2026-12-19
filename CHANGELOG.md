@@ -8,7 +8,7 @@ All notable changes to this plugin are documented here. The format follows
 
 ### Added
 
-- Support for `@local/dsh-skills-control` inside the prompt window's `/`
+- Support for `dsh-plugin-skills-control` inside the prompt window's `/`
   chooser. The window reads the plugin's organization state from its Host route
   (`api/skills-control/state`, cached for a few seconds) and mirrors its skill
   menu: pinned packs first, pinned skills, remaining packs, loose skills, and the

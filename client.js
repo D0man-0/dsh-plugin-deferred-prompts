@@ -37,7 +37,7 @@ window.__ModuleLoader__.load({
     const SUGGEST_DEBOUNCE_MS = 90
     /** Per-source cap; commands and skills are both listed in full (the popup scrolls). */
     const SUGGEST_GROUP_LIMIT = 200
-    /** Optional `@local/dsh-skills-control` organization, served by its Host route. */
+    /** Optional `dsh-plugin-skills-control` organization, served by its Host route. */
     const CONTROL_STATE_URL = 'api/skills-control/state'
     const CONTROL_TTL_MS = 4000
     const HIDDEN_PACK_ID = '~hidden'
@@ -669,7 +669,7 @@ window.__ModuleLoader__.load({
       let controlFetchedAt = 0
       let controlPending = null
       /**
-       * Organization state of the optional `@local/dsh-skills-control` plugin,
+       * Organization state of the optional `dsh-plugin-skills-control` plugin,
        * read from its Host route (`api/skills-control/state`). `null` when the
        * plugin is absent or the route fails: the picker then stays the plain
        * flat skill list.

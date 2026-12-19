@@ -1,10 +1,11 @@
 #!/usr/bin/env node
 /**
- * Fill the GitHub account into the repository links before the first push.
+ * Fill the GitHub account into this repository's links.
  *
- * Rewrites github.com/OWNER/... links in package.json, README.md,
- * README.ru.md, and PUBLISHING.md to the given GitHub login. Running it again with another login
- * replaces the previous owner as well.
+ * Rewrites the repository links in package.json, README.md, README.ru.md, and
+ * PUBLISHING.md to the given GitHub login. Running it again with another login
+ * replaces the previous owner of this repository as well; links to other
+ * repositories keep their owner.
  *
  * Usage: node scripts/set-github-owner.mjs <github-login>
  */
@@ -27,7 +28,13 @@ for (const name of files) {
   const before = readFileSync(path, 'utf8')
   let after = before.replace(/OWNER\//g, `${login}/`)
   if (previous !== undefined && previous !== 'OWNER' && previous !== login) {
-    after = after.replace(new RegExp(`${escape(previous)}/`, 'g'), `${login}/`)
+    // Only this package's own links move; links to other repositories keep
+    // their owner.
+    const own = new RegExp(
+      `github\\.com([:/])${escape(previous)}/${escape(pkg.name)}(?![A-Za-z0-9_-])`,
+      'g',
+    )
+    after = after.replace(own, `github.com$1${login}/${pkg.name}`)
   }
   if (after !== before) writeFileSync(path, after)
   console.log(`${after === before ? 'unchanged' : 'updated  '} ${name}`)

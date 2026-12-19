@@ -28,8 +28,9 @@ floating window and sent to the chat in the main view in one click.
 - **`/` and `@` suggestions** — the same Host catalogs the composer uses: slash
   commands and skills, files, folders, and sessions, with section headings and
   keyboard navigation.
-- **Skills control support** — optional `@local/dsh-skills-control` packs, pins,
-  hidden skills, pack drill-down, and its `/skills` command.
+- **Skill control support** — optional
+  [`dsh-plugin-skills-control`](https://github.com/D0man-0/dsh-plugin-skills-control)
+  packs, pins, hidden skills, pack drill-down, and its `/skills` command.
 - **Per-chat window** — every chat has its own window with remembered open state
   and geometry; the prompt list is shared, and both persist in local storage.
 
@@ -40,7 +41,8 @@ floating window and sent to the chat in the main view in one click.
 - For suggestions: the Host gateway (`remote.commands`, `remote.skills`,
   `remote.fileReferences`, `remote.sessionReferenceResolver`). The window works
   without it; the suggestion list simply stays empty.
-- Optional: `@local/dsh-skills-control` for skill packs, pins, and hidden skills.
+- Optional: [`dsh-plugin-skills-control`](https://github.com/D0man-0/dsh-plugin-skills-control)
+  for skill packs, pins, and hidden skills.
 - Node.js 20+ for the test suite only; the plugin is a plain browser bundle with
   no dependencies and no build step.
 
@@ -112,12 +114,15 @@ chat's composer would offer is there, and the popup scrolls through them. With a
 empty query the rows are grouped under section headings (Commands, Skills, Files,
 Sessions); typing a query narrows the rows and drops the headings.
 
-### Skills control (`@local/dsh-skills-control`)
+### Skill control integration
 
-When the optional **Skill control** plugin is installed, the `/` chooser follows
-its organization: the window reads the plugin's state from its Host route
-(`api/skills-control/state`, cached for a few seconds) and lays the skills out the
-way the composer does.
+The optional [Skill control](https://github.com/D0man-0/dsh-plugin-skills-control)
+plugin adds packs, pins, and hidden skills to the `/` picker; it installs from its
+repository the same way (**Plugins → Add plugin**, paste
+`https://github.com/D0man-0/dsh-plugin-skills-control`). When it is installed, the
+window's `/` chooser follows its organization: the window reads the plugin's state
+from its Host route (`api/skills-control/state`, cached for a few seconds) and
+lays the skills out the way the composer does.
 
 - **Pinned packs** come first, then **pinned skills**, **packs**, loose
   **skills**, and the **Hidden** pack last.
