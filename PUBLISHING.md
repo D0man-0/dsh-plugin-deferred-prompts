@@ -5,8 +5,8 @@ This repository is published at
 
 ## Repository links
 
-`package.json`, `README.md`, and this file carry the GitHub account in their
-links. If the repository moves to another account, update them in one step:
+`package.json`, `README.md`, `README.ru.md`, and this file carry the GitHub
+account in their links. If the repository moves to another account, update them in one step:
 
 ```sh
 node scripts/set-github-owner.mjs <github-login>

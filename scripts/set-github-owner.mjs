@@ -2,8 +2,8 @@
 /**
  * Fill the GitHub account into the repository links before the first push.
  *
- * Rewrites github.com/OWNER/... links in package.json, README.md, and
- * PUBLISHING.md to the given GitHub login. Running it again with another login
+ * Rewrites github.com/OWNER/... links in package.json, README.md,
+ * README.ru.md, and PUBLISHING.md to the given GitHub login. Running it again with another login
  * replaces the previous owner as well.
  *
  * Usage: node scripts/set-github-owner.mjs <github-login>
@@ -18,7 +18,7 @@ if (login === undefined || !/^[A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?$/.te
   process.exit(1)
 }
 const root = join(dirname(fileURLToPath(import.meta.url)), '..')
-const files = ['package.json', 'README.md', 'PUBLISHING.md']
+const files = ['package.json', 'README.md', 'README.ru.md', 'PUBLISHING.md']
 const pkg = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'))
 const previous = /github\.com[:/]([^/]+)\//.exec(pkg.repository?.url ?? '')?.[1]
 const escape = text => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
