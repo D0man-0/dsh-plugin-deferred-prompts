@@ -504,7 +504,7 @@ assert.equal(slashMany[49].name, 'skill-24', 'last skill is not truncated')
 assert.equal(commandListCalls.length, 2, 'chat-many pulls its own catalog')
 assert.equal(skillListCalls.length, 2, 'chat-many pulls its own skill catalog')
 
-// ------------------------------ @local/dsh-skills-control integration ---------
+// ------------------------------ dsh-plugin-skills-control integration ---------
 
 // Its organization state is read from the Host route, the same one its own
 // client uses. No fetch → no organization (flat list, no `/skills` row).
