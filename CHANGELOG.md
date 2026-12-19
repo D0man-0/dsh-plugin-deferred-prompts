@@ -4,6 +4,24 @@ All notable changes to this plugin are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## 1.3.0 - 2026-12-19
+
+### Added
+
+- The `/` suggestion list in the prompt editor now includes the chat's skills
+  next to the host slash commands, matching the composer's slash menu: skills
+  come from the `remote.skills` catalog (`skills/list`, cached per chat), are
+  ranked by the same subsequence rule as commands (prefix hits first), show
+  their description, mark user-only skills, and a skill shadowed by a host
+  command is hidden. Picking inserts `/name `; the Host resolves the leading
+  `/name` as a skill when the prompt is sent.
+
+### Changed
+
+- Slash candidates use the composer's fuzzy ranking (name subsequence, prefix
+  hits first) instead of plain prefix/substring filtering. The list is raised to
+  20 rows and is scrollable.
+
 ## 1.2.0 - 2026-12-19
 
 ### Added

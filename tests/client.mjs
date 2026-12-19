@@ -101,12 +101,27 @@ const fakeSession = {
 }
 
 const commandListCalls = []
+const skillListCalls = []
 // How the Host gateway is reachable from this Client context:
 // 'dotted' − each Remote namespace is its own service `remote.<name>` (the real mount);
 // 'proxy' − only the `remote` object with namespace properties;
 // 'off' − no Remote gateway at all.
 let remoteMode = 'dotted'
+let skillsEnabled = true
 const remote = {
+  skills: {
+    list: async (request, signal) => {
+      skillListCalls.push(String(request?.sessionId))
+      return {
+        ok: true,
+        value: [
+          { name: 'ui-ux-pro-max', description: 'UI/UX design intelligence', modelInvocable: true },
+          { name: 'dsh-doc', description: 'DSH facts', modelInvocable: false },
+          { name: 'compact', description: 'Skill sharing a host command name', modelInvocable: true },
+        ],
+      }
+    },
+  },
   commands: {
     list: async (sessionId) => {
       commandListCalls.push(String(sessionId))
@@ -212,11 +227,14 @@ const ctx = {
           commands: remote.commands,
           fileReferences: remote.fileReferences,
           sessionReferenceResolver: remote.sessionReferenceResolver,
+          skills: skillsEnabled ? remote.skills : undefined,
         }
         : {}
     }
     if (remoteMode === 'dotted' && name.startsWith('remote.')) {
-      return remote[name.slice('remote.'.length)]
+      const key = name.slice('remote.'.length)
+      if (key === 'skills' && !skillsEnabled) return undefined
+      return remote[key]
     }
     return undefined
   },
@@ -424,19 +442,34 @@ assert.ok(sendLog.some(entry => entry.kind === 'prompt'), 'subagent chat goes th
 
 // ------------------------------------------------------------- suggestions
 
-// Slash commands: prefix matches first, catalog order kept, results cached.
+// Slash menu: host commands merged with skills from the skills namespace,
+// fuzzy-ranked by name, prefix hits first; both catalogs cached per chat.
 const slashAll = await api.suggest('chat-1', { trigger: '/', query: '' }, undefined)
-assert.equal(slashAll.length, 3, 'all commands listed')
-assert.deepEqual(plain(slashAll.map(row => row.kind)), ['command', 'command', 'command'])
-assert.equal(slashAll[0].label, '/compact')
-const slashMo = await api.suggest('chat-1', { trigger: '/', query: 'mo' }, undefined)
-assert.deepEqual(plain(slashMo.map(row => row.name)), ['model'], 'prefix match')
+assert.deepEqual(plain(slashAll.map(row => row.kind)), ['command', 'command', 'command', 'skill', 'skill'], 'commands first, then skills')
+assert.deepEqual(plain(slashAll.map(row => row.label)), ['/compact', '/model', '/permission', '/ui-ux-pro-max', '/dsh-doc'])
+assert.equal(slashAll.filter(row => row.name === 'compact').length, 1, 'a skill shadowed by a host command is hidden')
+assert.equal(slashAll[4].userOnly, true, 'model-invocation-disabled skill flagged')
+assert.equal(slashAll[4].detail, 'DSH facts')
+const slashMod = await api.suggest('chat-1', { trigger: '/', query: 'mod' }, undefined)
+assert.deepEqual(plain(slashMod.map(row => row.name)), ['model'], 'prefix match')
+const slashFuzzy = await api.suggest('chat-1', { trigger: '/', query: 'uxpr' }, undefined)
+assert.deepEqual(plain(slashFuzzy.map(row => row.name)), ['ui-ux-pro-max'], 'skill matched by subsequence')
+const slashSkill = await api.suggest('chat-1', { trigger: '/', query: 'dsh' }, undefined)
+assert.deepEqual(plain(slashSkill.map(row => row.name)), ['dsh-doc'], 'skill search')
 assert.equal(commandListCalls.length, 1, 'command catalog cached per chat')
+assert.equal(skillListCalls.length, 1, 'skill catalog cached per chat')
 
-// A subagent chat gets no command candidates and no catalog pull.
+// Without the skills namespace the command list still works.
+skillsEnabled = false
+const slashNoSkills = await api.suggest('chat-1', { trigger: '/', query: 'mod' }, undefined)
+assert.deepEqual(plain(slashNoSkills.map(row => row.name)), ['model'], 'commands survive a missing skills service')
+skillsEnabled = true
+
+// A subagent chat gets no slash candidates and no catalog pull.
 const slashSub = await api.suggest('sub-chat', { trigger: '/', query: '' }, undefined)
 assert.deepEqual(plain(slashSub), [], 'no commands for a subagent chat')
-assert.equal(commandListCalls.length, 1, 'subagent chat does not pull the catalog')
+assert.equal(commandListCalls.length, 1, 'subagent chat does not pull the command catalog')
+assert.equal(skillListCalls.length, 1, 'subagent chat does not pull the skill catalog')
 
 // @ references: files (quoted mentions for spaces, invalid paths dropped), then sessions.
 const atAll = await api.suggest('chat-1', { trigger: '@', query: '' }, undefined)

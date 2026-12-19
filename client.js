@@ -35,7 +35,7 @@ window.__ModuleLoader__.load({
     const EDGE = 20
     const NOTICE_MS = 8000
     const SUGGEST_DEBOUNCE_MS = 90
-    const SUGGEST_LIMIT = 12
+    const SUGGEST_LIMIT = 20
     const COMMAND_TTL_MS = 60000
     const LISTBOX_ID = 'dfp-suggest-list'
 
@@ -71,6 +71,7 @@ window.__ModuleLoader__.load({
       'suggest.label': 'Suggestions',
       'suggest.loading': 'Loading…',
       'suggest.noMatches': 'No matches',
+      'suggest.userOnly': 'user-only',
       'hint.ctrlEnter': 'Ctrl+Enter',
     }
 
@@ -104,6 +105,7 @@ window.__ModuleLoader__.load({
       'suggest.label': 'Подсказки',
       'suggest.loading': 'Загрузка…',
       'suggest.noMatches': 'Нет совпадений',
+      'suggest.userOnly': 'только для пользователей',
       'hint.ctrlEnter': 'Ctrl+Enter',
     }
 
@@ -137,6 +139,7 @@ window.__ModuleLoader__.load({
       'suggest.label': '建议',
       'suggest.loading': '加载中…',
       'suggest.noMatches': '没有匹配项',
+      'suggest.userOnly': '仅用户',
       'hint.ctrlEnter': 'Ctrl+Enter',
     }
 
@@ -278,6 +281,30 @@ window.__ModuleLoader__.load({
       return null
     }
 
+    /** Fuzzy rank of the composer's `/` menu: subsequence hits, prefixes first. */
+    function rankByName(items, query) {
+      const q = String(query ?? '').toLowerCase()
+      if (q === '') return items
+      const scored = []
+      for (const item of items) {
+        const name = String(item.name).toLowerCase()
+        let gaps = 0
+        let at = -1
+        let matched = 0
+        for (let i = 0; i < name.length && matched < q.length; i++) {
+          if (name[i] === q[matched]) {
+            if (at >= 0) gaps += i - at - 1
+            at = i
+            matched += 1
+          }
+        }
+        if (matched < q.length) continue
+        scored.push({ item, prefix: name.startsWith(q) ? 0 : 1, gaps })
+      }
+      scored.sort((a, b) => (a.prefix - b.prefix) || (a.gaps - b.gaps))
+      return scored.map(entry => entry.item)
+    }
+
     /** Same text the composer's clipboard projection puts into a sent prompt. */
     function fileMentionFor(candidate, preserveQuote) {
       const raw = typeof candidate?.path === 'string' ? candidate.path : ''
@@ -393,6 +420,7 @@ window.__ModuleLoader__.load({
         store.set({ ...state, windows: { ...state.windows, [chatId]: { ...current, ...patch } } })
       }
       const commandCache = new Map()
+      const skillCache = new Map()
 
       const open = (chatId) => {
         if (chatId === undefined || chatId === null) return
@@ -501,37 +529,64 @@ window.__ModuleLoader__.load({
         return list
       }
 
+      const skillsOf = async (skills, sessionId, signal) => {
+        if (isSubagent(sessionId)) return []
+        const cached = skillCache.get(String(sessionId))
+        if (cached !== undefined && Date.now() - cached.at < COMMAND_TTL_MS) return cached.list
+        const result = await call(() => skills.list?.({ sessionId }, signal))
+        if (result === null || result.ok !== true) return []
+        const list = Array.isArray(result.value) ? result.value : []
+        skillCache.set(String(sessionId), { list, at: Date.now() })
+        return list
+      }
+
       /**
-       * Candidates for one `/` or `@` token, from the same host sources the
-       * composer's suggestion menu reads.
+       * Candidates for one `/` or `@` token, from the same Host sources the
+       * composer's suggestion menu reads: the slash menu merges the command
+       * catalog with the skill catalog (`skills/list`), and `@` reads the
+       * file/folder and session reference lists.
        * @param {string | undefined} sessionId - viewed chat.
        * @param {{trigger: string, query: string, quoted?: boolean}} token - active token.
        * @param {AbortSignal | undefined} signal - cancellation of a superseded request.
-       * @returns {Promise<Array<{key: string, kind: string, label: string, detail: string, mention?: string, name?: string}>>}
+       * @returns {Promise<Array<{key: string, kind: string, label: string, detail: string, mention?: string, name?: string, userOnly?: boolean}>>}
        */
       const suggest = async (sessionId, token, signal) => {
         if (sessionId === undefined || sessionId === null) return []
         if (token.trigger === '/') {
           const commands = faceOf('commands')
-          if (commands === undefined) return []
-          const list = await commandsOf(commands, sessionId)
+          const skills = faceOf('skills')
+          if (commands === undefined && skills === undefined) return []
+          const [commandList, skillList] = await Promise.all([
+            commands === undefined ? Promise.resolve([]) : commandsOf(commands, sessionId),
+            skills === undefined ? Promise.resolve([]) : skillsOf(skills, sessionId, signal),
+          ])
           if (signal?.aborted === true) return []
-          const query = String(token.query ?? '').toLowerCase()
-          const prefix = []
-          const contains = []
-          for (const item of list) {
-            if (item === null || typeof item !== 'object' || typeof item.name !== 'string') continue
-            const name = item.name.toLowerCase()
-            if (query === '' || name.startsWith(query)) prefix.push(item)
-            else if (name.includes(query)) contains.push(item)
-          }
-          return [...prefix, ...contains].slice(0, SUGGEST_LIMIT).map(item => ({
+          const query = String(token.query ?? '')
+          const commandRows = rankByName(
+            commandList.filter(item => item !== null && typeof item === 'object' && typeof item.name === 'string'),
+            query,
+          ).map(item => ({
             key: `c:${item.name}`,
             kind: 'command',
             label: `/${item.name}`,
             detail: typeof item.description === 'string' ? item.description : '',
             name: item.name,
           }))
+          // A skill that shares a name with a host command resolves to the
+          // command in the composer, so the menu keeps only the command row.
+          const commandNames = new Set(commandRows.map(row => row.name))
+          const skillRows = rankByName(
+            skillList.filter(item => item !== null && typeof item === 'object' && typeof item.name === 'string' && !commandNames.has(item.name)),
+            query,
+          ).map(item => ({
+            key: `k:${item.name}`,
+            kind: 'skill',
+            label: `/${item.name}`,
+            detail: typeof item.description === 'string' ? item.description : '',
+            name: item.name,
+            userOnly: item.modelInvocable === false,
+          }))
+          return [...commandRows, ...skillRows].slice(0, SUGGEST_LIMIT)
         }
         const quoted = token.quoted === true
         const filesFace = faceOf('fileReferences')
@@ -741,6 +796,15 @@ window.__ModuleLoader__.load({
       )
     }
 
+    function IconSkill() {
+      return h('svg', {
+        className: 'dfp-glyph', viewBox: '0 0 16 16', fill: 'none',
+        stroke: 'currentColor', strokeWidth: 1.3, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': true,
+      },
+        h('path', { d: 'M8.4 1.9 4 8.2h3l-.6 5.9 4.6-6.4h-3z' }),
+      )
+    }
+
     function IconClose() {
       return h('svg', {
         className: 'dfp-glyph', viewBox: '0 0 16 16', fill: 'none',
@@ -770,6 +834,7 @@ window.__ModuleLoader__.load({
 
     function SuggestionGlyph({ kind }) {
       if (kind === 'command') return h('span', { className: 'dfp-suggest-slash', 'aria-hidden': true }, '/')
+      if (kind === 'skill') return h(IconSkill)
       if (kind === 'directory') return h(IconFolder)
       if (kind === 'session') return h(IconChat)
       return h(IconFile)
@@ -1024,6 +1089,10 @@ window.__ModuleLoader__.load({
 
       const suggestionOpen = suggestion !== null
       const activeRow = suggestionOpen ? suggestion.rows[suggestion.index] : undefined
+      const rowDetail = (row) => {
+        if (row.userOnly !== true) return row.detail
+        return row.detail === '' ? t('suggest.userOnly') : `${t('suggest.userOnly')} · ${row.detail}`
+      }
 
       return h('div', { className: 'dfp-body' },
         notice === null
@@ -1074,7 +1143,9 @@ window.__ModuleLoader__.load({
                 },
                   h(SuggestionGlyph, { kind: row.kind }),
                   h('span', { className: 'dfp-suggest-label' }, row.label),
-                  row.detail === '' ? null : h('span', { className: 'dfp-suggest-detail', title: row.detail }, row.detail))))
+                  rowDetail(row) === ''
+                    ? null
+                    : h('span', { className: 'dfp-suggest-detail', title: rowDetail(row) }, rowDetail(row)))))
             : null,
           editingId === null ? null : h('div', { className: 'dfp-editing-hint' }, t('editor.editing')),
           h('textarea', {

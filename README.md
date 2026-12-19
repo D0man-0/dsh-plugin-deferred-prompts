@@ -52,8 +52,11 @@ restarts; every send targets the chat that is current at that moment.
 
 While you type, the editor offers the same candidates the composer offers:
 
-- `/` at the start of the text lists the chat's host slash commands, name first
-  and description right-aligned; picking inserts `/name `;
+- `/` at the start of the text lists the chat's host slash commands and skills
+  (the same pair the composer's slash menu merges: the command catalog plus the
+  `skills` catalog; skills are matched by a name subsequence, prefix hits first,
+  and a skill that shares a name with a host command resolves to the command);
+  picking inserts `/name `;
 - `@` anywhere after a space lists files, folders, and sessions from the Host;
   picking inserts the plain mention text (`@path`, `@"path with spaces"`,
   `@[title](dsh-session:...)`). A folder inserts its `@dir/` mention and keeps
@@ -63,8 +66,9 @@ While you type, the editor offers the same candidates the composer offers:
 list, and clicking a row inserts it. A line starting with `/` followed by
 arguments (like `/goal ...`) is left alone, as in the chat.
 
-Suggestions need the Web GUI's Host gateway (`remote.<namespace>` services);
-without it the window works as usual and the list simply stays empty.
+Suggestions need the Web GUI's Host gateway (`remote.commands`, `remote.skills`,
+`remote.fileReferences`, `remote.sessionReferenceResolver`); without it the
+window works as usual and the list simply stays empty.
 
 ## Limits
 
@@ -125,8 +129,11 @@ again.
 
 Во время ввода редактор предлагает те же кандидаты, что и композер:
 
-- `/` в начале текста — слэш-команды чата (название слева, описание справа);
-  выбор вставляет `/name `;
+- `/` в начале текста — слэш-команды чата и скиллы (тот же набор, что
+  объединяет слэш-меню композера: каталог команд плюс каталог `skills`; скиллы
+  ищутся по подпоследовательности имени, совпадения с начала идут первыми, а
+  скилл с тем же именем, что и команда, уступает команде); выбор вставляет
+  `/name `;
 - `@` после пробела — файлы, папки и сессии с хоста; выбор вставляет обычный
   текст упоминания (`@path`, `@"path with spaces"`, `@[title](dsh-session:...)`).
   Папка вставляет `@dir/` и оставляет список открытым, чтобы спуститься ниже.
@@ -135,7 +142,8 @@ again.
 список, клик по строке тоже вставляет. Строка с `/` и аргументами (например
 `/goal ...`) не перехватывается, как и в чате.
 
-Подсказки требуют шлюз хоста (сервисы `remote.<namespace>`); без него окно
+Подсказки требуют шлюз хоста (`remote.commands`, `remote.skills`,
+`remote.fileReferences`, `remote.sessionReferenceResolver`); без него окно
 работает как обычно, а список остаётся пустым.
 
 Ограничения: список промптов общий для всех чатов, а окно у каждого чата своё;
@@ -155,8 +163,9 @@ npm test
 
 Runs `tests/client.mjs`: it loads the browser bundle in a VM with fake React,
 Client context, Session, and remote services, then checks slot registrations,
-dictionary parity, prompt editing, window state, persistence, the `/` and `@`
-candidate queries, the send paths (plain prompt, composer-routed command, and
+dictionary parity, prompt editing, window state, persistence, the `/` candidate
+query (commands merged with skills, ranking, caching, missing services) and the
+`@` candidate query, the send paths (plain prompt, composer-routed command, and
 their failures). No browser needed.
 
 ## License
