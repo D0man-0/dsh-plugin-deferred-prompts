@@ -101,7 +101,11 @@ const fakeSession = {
 }
 
 const commandListCalls = []
-let remoteEnabled = true
+// How the Host gateway is reachable from this Client context:
+// 'dotted' − each Remote namespace is its own service `remote.<name>` (the real mount);
+// 'proxy' − only the `remote` object with namespace properties;
+// 'off' − no Remote gateway at all.
+let remoteMode = 'dotted'
 const remote = {
   commands: {
     list: async (sessionId) => {
@@ -200,7 +204,22 @@ const ctx = {
       return () => {}
     },
   },
-  get: name => (name === 'remote' && remoteEnabled ? remote : undefined),
+  get: name => {
+    if (remoteMode === 'off') return undefined
+    if (name === 'remote') {
+      return remoteMode === 'proxy'
+        ? {
+          commands: remote.commands,
+          fileReferences: remote.fileReferences,
+          sessionReferenceResolver: remote.sessionReferenceResolver,
+        }
+        : {}
+    }
+    if (remoteMode === 'dotted' && name.startsWith('remote.')) {
+      return remote[name.slice('remote.'.length)]
+    }
+    return undefined
+  },
   sessions: {
     binding: id => bindings[id],
     subagentAddress: id => (id === 'sub-chat' ? subagentChat : undefined),
@@ -252,45 +271,100 @@ assert.equal(typeof store.subscribe, 'function')
 let notifications = 0
 store.subscribe(() => { notifications += 1 })
 
-assert.equal(store.getSnapshot().window.open, false, 'window starts closed')
+assert.deepEqual(plain(store.getSnapshot().windows), {}, 'no chat windows at start')
 assert.equal(store.getSnapshot().prompts.length, 0, 'no prompts at start')
 
-api.toggle()
-assert.equal(store.getSnapshot().window.open, true, 'trigger opens the window')
+api.toggle('chat-1')
+const opened = store.getSnapshot().windows['chat-1']
+assert.equal(opened?.open, true, 'trigger opens the chat window')
+assert.equal(store.getSnapshot().windows['chat-2'], undefined, 'another chat is untouched')
 assert.equal(notifications, 1, 'store notified')
-const opened = store.getSnapshot().window
 assert.ok(opened.width > 0 && opened.height > 0, 'window has a size')
 assert.ok(opened.x >= 0 && opened.x + opened.width <= 1440, 'window fits horizontally')
 assert.ok(opened.y >= 0 && opened.y + opened.height <= 900, 'window fits vertically')
 assert.equal(opened.maximized, false, 'wide viewport opens a floating window')
 
-api.toggle()
-assert.equal(store.getSnapshot().window.open, false, 'trigger closes the window')
-api.toggle()
-api.close()
-assert.equal(store.getSnapshot().window.open, false, 'close() closes')
-api.open()
-assert.equal(store.getSnapshot().window.open, true, 'open() opens')
+// Each chat owns its window: open state and geometry stay separate.
+api.open('chat-2')
+assert.equal(store.getSnapshot().windows['chat-2'].open, true, 'second chat opens its own window')
+api.setWindow('chat-2', { x: 10, y: 20, width: 500, height: 400 })
+assert.equal(store.getSnapshot().windows['chat-1'].x, opened.x, 'chat-2 geometry does not leak into chat-1')
+assert.equal(store.getSnapshot().windows['chat-2'].x, 10, 'chat-2 geometry applied')
+api.close('chat-1')
+assert.equal(store.getSnapshot().windows['chat-1'].open, false, 'chat-1 window closes')
+assert.equal(store.getSnapshot().windows['chat-2'].open, true, 'chat-2 window stays open')
+api.toggle('chat-1')
+assert.equal(store.getSnapshot().windows['chat-1'].open, true, 'chat-1 window opens again')
 
-api.setWindow({ maximized: true })
-assert.equal(store.getSnapshot().window.maximized, true, 'maximize')
-api.setWindow({ maximized: false })
-assert.equal(store.getSnapshot().window.maximized, false, 'restore')
+// No chat id, no window.
+api.open(undefined)
+api.toggle(undefined)
+api.close(undefined)
+assert.deepEqual(plain(Object.keys(store.getSnapshot().windows).sort()), ['chat-1', 'chat-2'], 'window requires a chat id')
 
-// Prompt list: add, newest first, update, remove, restore.
+// Maximize is per chat too.
+api.setWindow('chat-1', { maximized: true })
+assert.equal(store.getSnapshot().windows['chat-1'].maximized, true, 'maximize chat-1')
+assert.equal(store.getSnapshot().windows['chat-2'].maximized, false, 'chat-2 keeps its own frame')
+api.setWindow('chat-1', { maximized: false })
+assert.equal(store.getSnapshot().windows['chat-1'].maximized, false, 'restore chat-1')
+
+// The overlay renders only the current chat's own open window.
+const renderLayer = (byId) => overlay[0].component({
+  api,
+  t: key => key,
+  usePrompts: selector => selector(store.getSnapshot()),
+  useSessions: selector => selector({ byId }),
+})
+const main1 = {
+  'chat-1': { retainedBy: { mainView: 1 } },
+  'chat-2': { retainedBy: { mainView: 0 } },
+}
+const main2 = {
+  'chat-1': { retainedBy: { mainView: 0 } },
+  'chat-2': { retainedBy: { mainView: 1 } },
+}
+const layer1 = renderLayer(main1)
+assert.ok(layer1 !== null, 'chat-1 shows its open window')
+assert.equal(layer1.children[0].props.chatId, 'chat-1', 'window belongs to chat-1')
+assert.equal(layer1.children[0].props.frame.open, true, 'window gets its own frame')
+const layer2 = renderLayer(main2)
+assert.ok(layer2 !== null, 'chat-2 shows its own open window')
+assert.equal(layer2.children[0].props.chatId, 'chat-2', 'window belongs to chat-2')
+assert.notEqual(layer1.children[0].props.frame, layer2.children[0].props.frame, 'frames are separate objects')
+api.close('chat-2')
+assert.equal(renderLayer(main2), null, 'closed chat window does not render')
+assert.ok(renderLayer(main1) !== null, 'chat-1 window still renders after chat-2 closes')
+
+// The header trigger toggles the window of the chat whose header it is.
+const actionNode = header[0].component({
+  api,
+  t: key => key,
+  usePrompts: selector => selector(store.getSnapshot()),
+  sessionId: 'chat-1',
+})
+assert.equal(actionNode.props['aria-pressed'], true, 'header trigger shows open state of its chat')
+actionNode.props.onClick()
+assert.equal(store.getSnapshot().windows['chat-1'].open, false, 'header trigger closes its chat window')
+assert.equal(store.getSnapshot().windows['chat-2'].open, false, 'header trigger does not touch other chats')
+actionNode.props.onClick()
+assert.equal(store.getSnapshot().windows['chat-1'].open, true, 'header trigger reopens its chat window')
+
+// Prompt list: chronological queue (oldest first, newest at the bottom).
 const first = api.addPrompt('First prompt')
 const second = api.addPrompt('Second prompt')
-assert.deepEqual(plain(store.getSnapshot().prompts.map(prompt => prompt.text)), ['Second prompt', 'First prompt'], 'newest first')
+assert.deepEqual(plain(store.getSnapshot().prompts.map(prompt => prompt.text)), ['First prompt', 'Second prompt'], 'oldest first, newest last')
 assert.equal(typeof first.id, 'string')
 assert.notEqual(first.id, second.id)
 
 api.updatePrompt(second.id, 'Second prompt, edited')
-assert.equal(store.getSnapshot().prompts[0].text, 'Second prompt, edited', 'edit keeps the position')
+assert.equal(store.getSnapshot().prompts[1].text, 'Second prompt, edited', 'edit keeps the position')
+assert.equal(store.getSnapshot().prompts[0].text, 'First prompt', 'edit does not reorder')
 
 api.removePrompt(second.id)
 assert.deepEqual(plain(store.getSnapshot().prompts.map(prompt => prompt.text)), ['First prompt'], 'delete removes one')
 api.restorePrompt({ ...second, text: 'Second prompt, edited' })
-assert.deepEqual(plain(store.getSnapshot().prompts.map(prompt => prompt.text)), ['Second prompt, edited', 'First prompt'], 'undo restores at the front')
+assert.deepEqual(plain(store.getSnapshot().prompts.map(prompt => prompt.text)), ['First prompt', 'Second prompt, edited'], 'undo restores in chronological order')
 api.restorePrompt(second)
 assert.equal(store.getSnapshot().prompts.length, 2, 'restore does not duplicate an id')
 api.removePrompt(first.id)
@@ -390,10 +464,17 @@ const aborted = new AbortController()
 aborted.abort()
 assert.deepEqual(plain(await api.suggest('chat-1', { trigger: '@', query: '' }, aborted.signal)), [], 'aborted suggestion')
 
+// The `remote` object with namespace properties is also accepted (proxy shape).
+remoteMode = 'proxy'
+const proxied = plain(await api.suggest('chat-1', { trigger: '@', query: '' }, undefined))
+assert.ok(proxied.some(row => row.kind === 'session'), 'proxy-shaped remote still lists references')
+remoteMode = 'dotted'
+
 // Without the remote gateway the plugin still works; suggestions just stay empty.
-remoteEnabled = false
-assert.deepEqual(plain(await api.suggest('chat-1', { trigger: '/', query: '' }, undefined)), [], 'no remote, no suggestions')
-remoteEnabled = true
+remoteMode = 'off'
+assert.deepEqual(plain(await api.suggest('chat-1', { trigger: '/', query: '' }, undefined)), [], 'no remote, no command suggestions')
+assert.deepEqual(plain(await api.suggest('chat-1', { trigger: '@', query: '' }, undefined)), [], 'no remote, no reference suggestions')
+remoteMode = 'dotted'
 
 // ------------------------------------------------------------- persistence
 
@@ -403,8 +484,9 @@ assert.ok(typeof savedRaw === 'string', 'state persisted')
 const saved = JSON.parse(savedRaw)
 assert.equal(Array.isArray(saved.prompts), true, 'prompts array saved')
 assert.equal(saved.prompts[0].text, 'Second prompt, edited', 'prompt text saved')
-assert.equal(saved.window.open, true, 'window open state saved')
-assert.equal(saved.window.maximized, false, 'window geometry saved')
+assert.equal(saved.windows['chat-1'].open, true, 'chat-1 window open state saved')
+assert.equal(saved.windows['chat-1'].maximized, false, 'chat-1 geometry saved')
+assert.equal(saved.windows['chat-2'].open, false, 'chat-2 window closed state saved')
 
 // ------------------------------------------------------------- style contract
 

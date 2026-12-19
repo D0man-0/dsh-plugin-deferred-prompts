@@ -4,6 +4,33 @@ All notable changes to this plugin are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## 1.2.0 - 2026-12-19
+
+### Added
+
+- Each chat keeps its own deferred-prompts window: its own open state, position,
+  size, and maximized flag. The overlay shows only the current chat's window, so
+  switching chats hides the previous chat's window and returning shows it where
+  you left it; the header bookmark reflects and toggles the window of the chat
+  whose header it is. The prompt list itself is still shared between chats.
+
+### Changed
+
+- The prompt list is a chronological queue: the oldest prompt is at the top and
+  newly added prompts go to the bottom. Undo restores a deleted prompt to its
+  original place; existing saved lists are re-sorted by creation time on load.
+- Stored state now keeps a window frame per chat (a `windows` map). A 1.1 store's
+  single `window` is dropped on upgrade while its prompts are kept.
+
+### Fixed
+
+- `/` and `@` suggestions no longer come back empty: the generated Remote
+  namespaces are looked up as the gateway mounts them (`remote.commands`,
+  `remote.fileReferences`, `remote.sessionReferenceResolver` services, with
+  fallbacks to `remote.<namespace>` properties and `ctx.remote.<namespace>`), so
+  typing `/` at the start or `@` in the prompt field opens the chooser list with
+  the chat's commands, files, folders, and sessions.
+
 ## 1.1.0 - 2026-12-19
 
 ### Added

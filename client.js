@@ -2,19 +2,22 @@
  * Deferred prompts, browser half.
  *
  * - `conversation.session.header.actions` hosts a bookmark trigger that toggles
- *   one floating window (drag, resize, maximize, close, remembered geometry).
- * - `shell.overlay` hosts that window: a personal list of prompts you do not
- *   want to forget. Each entry sends to the chat in the main view with one
- *   click; plain text goes through the Session prompt path
+ *   the floating window of its own chat (drag, resize, maximize, close,
+ *   remembered geometry per chat).
+ * - `shell.overlay` hosts the current chat's window: a shared list of prompts
+ *   you do not want to forget, ordered as a queue (oldest first, newest at the
+ *   bottom). Switching chats hides the previous chat's window and shows the
+ *   current chat's own window. Each entry sends to the chat in the main view
+ *   with one click; plain text goes through the Session prompt path
  *   (`beginSubmission` + `prompt`), while a line starting with `/` is routed
  *   through the composer's own submit so commands execute like typed ones.
  * - Typing `/` at the start of the draft or `@` anywhere offers the same
  *   candidates the composer offers (host slash commands, files, folders,
  *   sessions); picking inserts the plain mention text or the command name.
  *
- * The list and the window geometry live in the browser's local storage, so
- * they survive reloads and restarts. Nothing is sent anywhere except the prompt
- * you explicitly send.
+ * The prompt list and the per-chat window frames live in the browser's local
+ * storage, so they survive reloads and restarts. Nothing is sent anywhere
+ * except the prompt you explicitly send.
  */
 window.__ModuleLoader__.load({
   id: 'dsh-plugin-deferred-prompts',
@@ -289,9 +292,14 @@ window.__ModuleLoader__.load({
 
     // ------------------------------------------------------------- storage
 
-    /** Read the saved prompts and window geometry; anything malformed is dropped. */
+    /** Oldest prompt first; equal creation times keep their stored order. */
+    function sortPrompts(list) {
+      return [...list].sort((a, b) => (a.createdAt ?? 0) - (b.createdAt ?? 0))
+    }
+
+    /** Read the saved prompts and per-chat window frames; anything malformed is dropped. */
     function loadState() {
-      const fallback = { prompts: [], window: emptyFrame() }
+      const fallback = { prompts: [], windows: {} }
       try {
         const raw = window.localStorage.getItem(STORAGE_KEY)
         if (raw === null) return fallback
@@ -309,21 +317,26 @@ window.__ModuleLoader__.load({
             })
           }
         }
-        const frame = parsed?.window ?? {}
-        const width = Number.isFinite(frame.width) && frame.width > 0 ? frame.width : 0
-        const height = Number.isFinite(frame.height) && frame.height > 0 ? frame.height : 0
-        return {
-          prompts,
-          window: {
-            // A restored "open" without a real frame would mount a zero-size box.
-            open: frame.open === true && width > 0 && height > 0,
-            x: Number.isFinite(frame.x) ? frame.x : 0,
-            y: Number.isFinite(frame.y) ? frame.y : 0,
-            width,
-            height,
-            maximized: frame.maximized === true,
-          },
+        const windows = {}
+        const rawWindows = parsed?.windows
+        if (rawWindows !== null && typeof rawWindows === 'object') {
+          for (const key of Object.keys(rawWindows)) {
+            const frame = rawWindows[key]
+            if (frame === null || typeof frame !== 'object') continue
+            const width = Number.isFinite(frame.width) && frame.width > 0 ? frame.width : 0
+            const height = Number.isFinite(frame.height) && frame.height > 0 ? frame.height : 0
+            windows[key] = {
+              // A restored "open" without a real frame would mount a zero-size box.
+              open: frame.open === true && width > 0 && height > 0,
+              x: Number.isFinite(frame.x) ? frame.x : 0,
+              y: Number.isFinite(frame.y) ? frame.y : 0,
+              width,
+              height,
+              maximized: frame.maximized === true,
+            }
+          }
         }
+        return { prompts: sortPrompts(prompts), windows }
       } catch (_unavailable) {
         return fallback
       }
@@ -333,7 +346,7 @@ window.__ModuleLoader__.load({
       try {
         window.localStorage.setItem(STORAGE_KEY, JSON.stringify({
           prompts: state.prompts.map(prompt => ({ id: prompt.id, text: prompt.text, createdAt: prompt.createdAt })),
-          window: state.window,
+          windows: state.windows,
         }))
       } catch (_unavailable) {
         // Storage full or disabled: the list stays for this page only.
@@ -372,29 +385,43 @@ window.__ModuleLoader__.load({
      */
     function createApi(ctx, store) {
       const read = () => store.getSnapshot()
-      const setWindow = patch => store.set({ ...read(), window: { ...read().window, ...patch } })
+      const frameOf = (state, chatId) => (chatId === undefined || chatId === null ? undefined : state.windows[chatId])
+      const setWindow = (chatId, patch) => {
+        if (chatId === undefined || chatId === null) return
+        const state = read()
+        const current = frameOf(state, chatId) ?? emptyFrame()
+        store.set({ ...state, windows: { ...state.windows, [chatId]: { ...current, ...patch } } })
+      }
       const commandCache = new Map()
 
-      const open = () => {
+      const open = (chatId) => {
+        if (chatId === undefined || chatId === null) return
         const state = read()
-        const geometry = state.window.width > 0 && state.window.height > 0 ? {} : defaultFrame()
-        store.set({ ...state, window: { ...state.window, ...geometry, open: true } })
+        const current = frameOf(state, chatId)
+        const geometry = current !== undefined && current.width > 0 && current.height > 0 ? {} : defaultFrame()
+        store.set({
+          ...state,
+          windows: { ...state.windows, [chatId]: { ...(current ?? emptyFrame()), ...geometry, open: true } },
+        })
       }
 
-      const close = () => {
-        if (!read().window.open) return
-        setWindow({ open: false })
+      const close = (chatId) => {
+        const state = read()
+        const current = frameOf(state, chatId)
+        if (current === undefined || current.open !== true) return
+        store.set({ ...state, windows: { ...state.windows, [chatId]: { ...current, open: false } } })
       }
 
-      const toggle = () => {
-        if (read().window.open) close()
-        else open()
+      const toggle = (chatId) => {
+        if (frameOf(read(), chatId)?.open === true) close(chatId)
+        else open(chatId)
       }
 
       const addPrompt = (text) => {
         const prompt = { id: newPromptId(), text, createdAt: Date.now() }
         const state = read()
-        store.set({ ...state, prompts: [prompt, ...state.prompts] })
+        // Chronological queue: new prompts join at the bottom.
+        store.set({ ...state, prompts: [...state.prompts, prompt] })
         return prompt
       }
 
@@ -417,15 +444,30 @@ window.__ModuleLoader__.load({
         if (prompt === undefined || prompt === null) return
         const state = read()
         if (state.prompts.some(existing => existing.id === prompt.id)) return
-        store.set({ ...state, prompts: [prompt, ...state.prompts] })
+        store.set({ ...state, prompts: sortPrompts([...state.prompts, prompt]) })
       }
 
-      const remoteOf = () => {
-        try {
-          return ctx.get?.('remote')
-        } catch (_unavailable) {
-          return undefined
+      /**
+       * One generated Remote namespace. The gateway mounts each namespace as
+       * its own service `remote.<name>`; the bare `remote` service has no such
+       * property, so look the namespace up by its service name (and keep the
+       * proxy access as a fallback).
+       */
+      const faceOf = (name) => {
+        const readers = [
+          () => ctx.get?.(`remote.${name}`),
+          () => ctx.get?.('remote')?.[name],
+          () => ctx.remote?.[name],
+        ]
+        for (const read of readers) {
+          try {
+            const value = read()
+            if (value !== undefined && value !== null) return value
+          } catch (_unavailable) {
+            // try the next binding
+          }
         }
+        return undefined
       }
 
       const call = (fn) => {
@@ -448,11 +490,11 @@ window.__ModuleLoader__.load({
         }
       }
 
-      const commandsOf = async (remote, sessionId) => {
+      const commandsOf = async (commands, sessionId) => {
         if (isSubagent(sessionId)) return []
         const cached = commandCache.get(String(sessionId))
         if (cached !== undefined && Date.now() - cached.at < COMMAND_TTL_MS) return cached.list
-        const result = await call(() => remote.commands?.list?.(sessionId))
+        const result = await call(() => commands.list?.(sessionId))
         if (result === null || result.ok !== true) return []
         const list = Array.isArray(result.value) ? result.value : []
         commandCache.set(String(sessionId), { list, at: Date.now() })
@@ -469,10 +511,10 @@ window.__ModuleLoader__.load({
        */
       const suggest = async (sessionId, token, signal) => {
         if (sessionId === undefined || sessionId === null) return []
-        const remote = remoteOf()
-        if (remote === undefined || remote === null) return []
         if (token.trigger === '/') {
-          const list = await commandsOf(remote, sessionId)
+          const commands = faceOf('commands')
+          if (commands === undefined) return []
+          const list = await commandsOf(commands, sessionId)
           if (signal?.aborted === true) return []
           const query = String(token.query ?? '').toLowerCase()
           const prefix = []
@@ -492,10 +534,14 @@ window.__ModuleLoader__.load({
           }))
         }
         const quoted = token.quoted === true
-        const filesPromise = call(() => remote.fileReferences?.list?.(sessionId, token.query, signal))
-        const sessionsPromise = quoted
+        const filesFace = faceOf('fileReferences')
+        const filesPromise = filesFace === undefined
           ? Promise.resolve(null)
-          : call(() => remote.sessionReferenceResolver?.candidates?.(sessionId, token.query, signal))
+          : call(() => filesFace.list?.(sessionId, token.query, signal))
+        const sessionsFace = quoted ? undefined : faceOf('sessionReferenceResolver')
+        const sessionsPromise = sessionsFace === undefined
+          ? Promise.resolve(null)
+          : call(() => sessionsFace.candidates?.(sessionId, token.query, signal))
         const [filesResult, sessionsResult] = await Promise.all([filesPromise, sessionsPromise])
         if (signal?.aborted === true) return []
         const rows = []
@@ -1066,9 +1112,7 @@ window.__ModuleLoader__.load({
 
     /** The floating frame: drag, resize, maximize, close; body below. */
     function PromptsWindow(props) {
-      const { state, chatId, api, t } = props
-      const { prompts } = state
-      const frame = state.window
+      const { frame, prompts, chatId, api, t } = props
       const rootRef = useRef(null)
       const box = useRef({ x: frame.x, y: frame.y, w: frame.width, h: frame.height })
       const gesture = useRef(null)
@@ -1149,11 +1193,11 @@ window.__ModuleLoader__.load({
         if (event.currentTarget.hasPointerCapture(event.pointerId)) {
           event.currentTarget.releasePointerCapture(event.pointerId)
         }
-        api.setWindow({ x: box.current.x, y: box.current.y, width: box.current.w, height: box.current.h })
+        api.setWindow(chatId, { x: box.current.x, y: box.current.y, width: box.current.w, height: box.current.h })
       }
 
       const toggleMaximize = () => {
-        api.setWindow({ maximized: !maximized })
+        api.setWindow(chatId, { maximized: !maximized })
       }
 
       return h('div', {
@@ -1200,7 +1244,7 @@ window.__ModuleLoader__.load({
             className: 'dfp-win-btn',
             title: t('action.close'),
             'aria-label': t('action.close'),
-            onClick: () => { api.close() },
+            onClick: () => { api.close(chatId) },
           }, h(IconClose))),
         h(PromptsBody, { prompts, chatId, api, t }),
         maximized ? null : h('div', {
@@ -1214,22 +1258,22 @@ window.__ModuleLoader__.load({
         }))
     }
 
-    /** Overlay entry: the window while it is open, pointed at the main-view chat. */
+    /** Overlay entry: the current chat's own window while it is open there. */
     function PromptsLayer(props) {
       const { api, t, usePrompts, useSessions } = props
       const state = usePrompts(value => value)
       const chatId = useSessions(value => currentChatId(value.byId))
-      if (state.window.open !== true) return null
+      const frame = chatId === undefined ? undefined : state.windows[chatId]
+      if (frame === undefined || frame.open !== true) return null
       return h('div', { className: 'dfp-layer', style: { pointerEvents: 'none' } },
-        h(PromptsWindow, { state, chatId, api, t }))
+        h(PromptsWindow, { key: chatId, frame, prompts: state.prompts, chatId, api, t }))
     }
 
-    /** Header trigger: opens or closes the deferred prompts window. */
+    /** Header trigger: opens or closes the current chat's own window. */
     function PromptsAction(props) {
-      const { t, api, usePrompts } = props
-      const state = usePrompts(value => value)
-      const open = state.window.open === true
-      const count = state.prompts.length
+      const { t, api, usePrompts, sessionId } = props
+      const open = usePrompts(value => value.windows[sessionId]?.open === true)
+      const count = usePrompts(value => value.prompts.length)
       return h('button', {
         type: 'button',
         className: 'dfp-trigger',
@@ -1237,7 +1281,7 @@ window.__ModuleLoader__.load({
         'aria-pressed': open,
         'aria-label': t('trigger.aria'),
         title: t('trigger.hint'),
-        onClick: () => { api.toggle() },
+        onClick: () => { api.toggle(sessionId) },
       },
         h(IconBookmark),
         count > 0 ? h('span', { className: 'dfp-badge' }, count > 9 ? '9+' : String(count)) : null)

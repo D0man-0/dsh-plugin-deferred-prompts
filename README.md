@@ -23,8 +23,12 @@ The browser bundle is plain `client.js`; nothing is compiled.
 1. In any chat, press the **bookmark button** in the chat header (after the
    subagent and background-job buttons). Its badge counts the saved prompts.
 2. Write a prompt in the field at the bottom and press **Add prompt** (or
-   `Ctrl+Enter`). It joins the list; the pencil loads it back into the field,
-   the trash removes it. Long prompts clamp behind **Show more**.
+   `Ctrl+Enter`). It joins the list at the bottom; the pencil loads it back into
+   the field, the trash removes it. Long prompts clamp behind **Show more**.
+
+The list is a queue: the oldest prompt stays at the top and each new one goes to
+the bottom. Undo puts a deleted prompt back in its original place.
+
 3. Press **Send** on a prompt: it goes to the chat open in the main view. Plain
    text arrives as a queued message, exactly like a typed prompt. A line that
    starts with `/` is submitted through the composer, so slash commands
@@ -34,10 +38,15 @@ The browser bundle is plain `client.js`; nothing is compiled.
 
 The window is draggable, resizable (the bottom-right corner is the only resize
 handle; the text field grows with its content), maximizable (button or
-double-click on the title), and closes with the cross. Its geometry and the
-prompt list are stored in the browser's local storage, so both survive reloads
-and restarts; the window stays open while you move between chats, and every send
-targets the chat that is current at that moment.
+double-click on the title), and closes with the cross.
+
+Every chat has its own window: opening, closing, moving, or resizing it happens
+only for the chat you are in. When you switch chats the window hides, and when
+you come back to a chat it shows again where you left it; the bookmark button
+in a chat header reflects and toggles that chat's window. The prompt list itself
+is shared between chats (one list for all chats). Window frames and the prompt
+list are stored in the browser's local storage, so both survive reloads and
+restarts; every send targets the chat that is current at that moment.
 
 ### `/` and `@` suggestions
 
@@ -54,12 +63,13 @@ While you type, the editor offers the same candidates the composer offers:
 list, and clicking a row inserts it. A line starting with `/` followed by
 arguments (like `/goal ...`) is left alone, as in the chat.
 
-Suggestions need the Web GUI's Host gateway (`remote`); without it the window
-works as usual and the list simply stays empty.
+Suggestions need the Web GUI's Host gateway (`remote.<namespace>` services);
+without it the window works as usual and the list simply stays empty.
 
 ## Limits
 
-- The list is global (one list for all chats) and local to this browser profile.
+- The prompt list is shared (one list for all chats); each chat has its own
+  window. Everything is local to this browser profile.
 - Command lines execute through the composer's submit, which briefly uses the
   chat's composer input: a draft you had there is restored when the command
   finishes on an empty input, but a command that leaves a claim or popup open
@@ -87,8 +97,12 @@ again.
 1. В любом чате нажмите кнопку-закладку в заголовке (после кнопок субагентов и
    фоновых задач). Счётчик на ней — сколько промптов сохранено.
 2. Напишите промпт в поле внизу и нажмите «Добавить» (или `Ctrl+Enter`). Он
-   появится в списке; карандаш вернёт его в поле, корзина — уберёт. Длинный
-   текст сворачивается под «Показать полностью».
+   появится в списке внизу; карандаш вернёт его в поле, корзина — уберёт.
+   Длинный текст сворачивается под «Показать полностью».
+
+Список — очередь: самый старый промпт сверху, каждый новый добавляется вниз.
+«Вернуть» возвращает удалённый промпт на прежнее место.
+
 3. Нажмите «Отправить» у нужного промпта: он уйдёт в чат, открытый в основном
    виде. Обычный текст — как сообщение в очередь, словно набранное вручную.
    Строка, начинающаяся с `/`, отправляется через композер, поэтому команды
@@ -97,10 +111,15 @@ again.
 
 Окно перетаскивается, меняет размер (правый нижний угол — единственный
 маркер изменения размера, поле ввода растёт по содержимому), разворачивается
-(кнопкой или двойным кликом по заголовку) и закрывается крестиком. Геометрия и
-список промптов хранятся в локальном хранилище браузера и переживают
-перезагрузку и перезапуск; окно остаётся открытым при переходе между чатами, а
-отправка всегда идёт в чат, открытый в этот момент.
+(кнопкой или двойным кликом по заголовку) и закрывается крестиком.
+
+У каждого чата своё окно: его открытие, закрытие, положение и размер относятся
+только к текущему чату. При переходе в другой чат окно скрывается, а при
+возврате появляется там, где вы его оставили; кнопка-закладка в заголовке чата
+показывает и переключает окно именно этого чата. Сам список промптов общий для
+всех чатов. Кадры окон и список хранятся в локальном хранилище браузера и
+переживают перезагрузку и перезапуск; отправка всегда идёт в чат, открытый в
+этот момент.
 
 ### Подсказки `/` и `@`
 
@@ -116,17 +135,17 @@ again.
 список, клик по строке тоже вставляет. Строка с `/` и аргументами (например
 `/goal ...`) не перехватывается, как и в чате.
 
-Подсказки требуют шлюз хоста (сервис `remote`); без него окно работает как
-обычно, а список остаётся пустым.
+Подсказки требуют шлюз хоста (сервисы `remote.<namespace>`); без него окно
+работает как обычно, а список остаётся пустым.
 
-Ограничения: список общий для всех чатов и локальный для этого браузера;
-команды выполняются через отправку композера — черновик в нём восстанавливается,
-если команда завершилась на пустом вводе, но команда, оставившая claim или
-попап (например `/model`), забирает композер себе; подсказки повторяют
-источники кандидатов, а не чипы композера — в поле лежит обычный текст `@...`;
-в чате субагента команд нет, поэтому строка с `/` уйдёт обычным промптом;
-одновременно отправляется только один промпт; это окно внутри приложения, не
-окно ОС.
+Ограничения: список промптов общий для всех чатов, а окно у каждого чата своё;
+всё локально для этого браузера; команды выполняются через отправку композера —
+черновик в нём восстанавливается, если команда завершилась на пустом вводе, но
+команда, оставившая claim или попап (например `/model`), забирает композер себе;
+подсказки повторяют источники кандидатов, а не чипы композера — в поле лежит
+обычный текст `@...`; в чате субагента команд нет, поэтому строка с `/` уйдёт
+обычным промптом; одновременно отправляется только один промпт; это окно внутри
+приложения, не окно ОС.
 
 ## Development
 
