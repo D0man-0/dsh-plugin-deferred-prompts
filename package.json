@@ -3,7 +3,15 @@
   "version": "1.4.0",
   "description": "Deferred prompts: a floating window where you keep prompts you do not want to forget and send any of them to the current chat with one click.",
   "license": "MIT",
-  "author": "Doman_",
+  "author": "Doman_ <potrusaevd@gmail.com>",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/OWNER/dsh-plugin-deferred-prompts.git"
+  },
+  "homepage": "https://github.com/OWNER/dsh-plugin-deferred-prompts#readme",
+  "bugs": {
+    "url": "https://github.com/OWNER/dsh-plugin-deferred-prompts/issues"
+  },
   "type": "module",
   "icon": "./icon.svg",
   "keywords": [
@@ -20,7 +28,8 @@
     "dsh": ">=0.2.2-rc.2"
   },
   "scripts": {
-    "test": "node tests/client.mjs"
+    "test": "node tests/client.mjs",
+    "check": "node --check client.js && node tests/client.mjs"
   },
   "exports": {
     ".": "./index.js",

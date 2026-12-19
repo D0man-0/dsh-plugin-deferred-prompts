@@ -1,5 +1,9 @@
 # Deferred prompts
 
+[![CI](https://github.com/OWNER/dsh-plugin-deferred-prompts/actions/workflows/ci.yml/badge.svg)](https://github.com/OWNER/dsh-plugin-deferred-prompts/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+![DSH 0.2.2-rc.5+](https://img.shields.io/badge/DSH-0.2.2--rc.5%2B-4f46e5)
+
 A floating window where you keep prompts you do not want to forget, and send any
 of them to the current chat with one click.
 
@@ -11,12 +15,23 @@ of them to the current chat with one click.
 
 ## Install
 
-1. Clone this repository (or copy the folder that contains `package.json`).
-2. In DSH open **Settings -> Plugins -> Add plugin** and pick that folder.
-3. Keep **Deferred prompts** enabled in **Settings -> Plugins** (installing the
-   bundle enables it).
+Requires DeepSeek Harness 0.2.2-rc.5 or newer with the Web GUI. The browser
+bundle is plain `client.js`; nothing is compiled and the plugin has no npm
+dependencies.
 
-The browser bundle is plain `client.js`; nothing is compiled.
+**From GitHub.** In DSH open **Plugins → Add plugin**, paste the repository
+link, and install:
+
+```
+https://github.com/OWNER/dsh-plugin-deferred-prompts
+```
+
+When the install finishes, choose **Enable now** (or keep **Deferred prompts** switched
+on in **Plugins**). Append `#v1.4.0` to pin the release, or `#<full commit>` to
+pin a commit — a commit pin is what lets the plugin manager offer updates later.
+
+**From a clone.** Clone this repository and in DSH open **Plugins → Add plugin**
+and give the absolute path to the folder that contains `package.json`.
 
 ## Use it
 
@@ -110,7 +125,7 @@ plugin's own manager dialog, not in this window.
 
 ## Turn it off
 
-Disable **Deferred prompts** in Settings -> Plugins. The header button and the
+Disable **Deferred prompts** on the **Plugins** page in the sidebar. The header button and the
 window disappear; the saved prompts stay in local storage for when you enable it
 again.
 
@@ -120,6 +135,10 @@ again.
 
 Плавающее окно, в котором хранятся промпты, которые не хочется забыть; любой из
 них отправляется в текущий чат одной кнопкой.
+
+Установка: в DSH откройте «Плагины» → «Добавить плагин», вставьте
+`https://github.com/OWNER/dsh-plugin-deferred-prompts` и подтвердите установку, затем включите
+**Отложенные промпты**. Вместо ссылки можно указать путь к папке клона с `package.json`.
 
 1. В любом чате нажмите кнопку-закладку в заголовке (после кнопок субагентов и
    фоновых задач). Счётчик на ней — сколько промптов сохранено.
@@ -200,6 +219,11 @@ again.
 обычным промптом; одновременно отправляется только один промпт; это окно внутри
 приложения, не окно ОС.
 
+## Feedback
+
+Found a bug or have an idea? Open an issue at
+[github.com/OWNER/dsh-plugin-deferred-prompts/issues](https://github.com/OWNER/dsh-plugin-deferred-prompts/issues).
+
 ## Development
 
 ```sh
@@ -211,7 +235,7 @@ Client context, Session, and remote services, then checks slot registrations,
 dictionary parity, prompt editing, window state, persistence, the `/` candidate
 query (commands merged with skills, ranking, caching, missing services) and the
 `@` candidate query, the send paths (plain prompt, composer-routed command, and
-their failures). No browser needed.
+their failures). No browser needed. The same checks run in CI on Node 20, 22, and 24.
 
 ## License
 
