@@ -37,6 +37,12 @@ window.__ModuleLoader__.load({
     const SUGGEST_DEBOUNCE_MS = 90
     /** Per-source cap; commands and skills are both listed in full (the popup scrolls). */
     const SUGGEST_GROUP_LIMIT = 200
+    /** Optional `@local/dsh-skills-control` organization, served by its Host route. */
+    const CONTROL_STATE_URL = 'api/skills-control/state'
+    const CONTROL_TTL_MS = 4000
+    const HIDDEN_PACK_ID = '~hidden'
+    const SKILL_NAME_RE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/
+    const PACK_ID_RE = /^[a-z0-9][a-z0-9-]*$/
     const COMMAND_TTL_MS = 60000
     const LISTBOX_ID = 'dfp-suggest-list'
 
@@ -77,6 +83,13 @@ window.__ModuleLoader__.load({
       'suggest.group.skills': 'Skills',
       'suggest.group.files': 'Files',
       'suggest.group.sessions': 'Sessions',
+      'suggest.group.pinnedPacks': 'Pinned packs',
+      'suggest.group.pinnedSkills': 'Pinned skills',
+      'suggest.group.packs': 'Packs',
+      'suggest.group.hidden': 'Hidden',
+      'suggest.hiddenPack': 'Hidden',
+      'suggest.packCount': '{count} skills',
+      'suggest.manageSkills': 'Manage skill packs, pins, and visibility',
       'hint.ctrlEnter': 'Ctrl+Enter',
     }
 
@@ -115,6 +128,13 @@ window.__ModuleLoader__.load({
       'suggest.group.skills': 'Скиллы',
       'suggest.group.files': 'Файлы',
       'suggest.group.sessions': 'Сессии',
+      'suggest.group.pinnedPacks': 'Закреплённые паки',
+      'suggest.group.pinnedSkills': 'Закреплённые скиллы',
+      'suggest.group.packs': 'Паки',
+      'suggest.group.hidden': 'Скрытые',
+      'suggest.hiddenPack': 'Скрытые',
+      'suggest.packCount': 'Скиллов: {count}',
+      'suggest.manageSkills': 'Паки, закрепление и видимость скиллов',
       'hint.ctrlEnter': 'Ctrl+Enter',
     }
 
@@ -153,6 +173,13 @@ window.__ModuleLoader__.load({
       'suggest.group.skills': '技能',
       'suggest.group.files': '文件',
       'suggest.group.sessions': '会话',
+      'suggest.group.pinnedPacks': '已固定技能包',
+      'suggest.group.pinnedSkills': '已固定技能',
+      'suggest.group.packs': '技能包',
+      'suggest.group.hidden': '已隐藏',
+      'suggest.hiddenPack': '已隐藏',
+      'suggest.packCount': '{count} 个技能',
+      'suggest.manageSkills': '管理技能包、固定和可见性',
       'hint.ctrlEnter': 'Ctrl+Enter',
     }
 
@@ -295,6 +322,209 @@ window.__ModuleLoader__.load({
       return null
     }
 
+    /**
+     * `skills-control` match score: exact > prefix > substring > ordered
+     * subsequence > no match. Used for its pack/pin/hidden ordering.
+     */
+    function controlScore(text, query) {
+      if (query === '') return 1
+      const haystack = String(text).toLowerCase()
+      const needle = String(query).toLowerCase()
+      if (haystack === needle) return 100
+      if (haystack.startsWith(needle)) return 50
+      if (haystack.includes(needle)) return 20
+      let at = 0
+      for (const char of haystack) {
+        if (char === needle[at]) at += 1
+        if (at === needle.length) return 10
+      }
+      return 0
+    }
+
+    /** Normalize the skills-control state payload (its own client's rules). */
+    function normalizeControlState(raw) {
+      const state = { packs: [], pinnedSkills: [], hiddenSkills: [] }
+      if (raw === null || raw === undefined || typeof raw !== 'object') return state
+      const names = (value) => {
+        const out = []
+        if (!Array.isArray(value)) return out
+        for (const item of value) {
+          if (typeof item !== 'string' || !SKILL_NAME_RE.test(item) || out.includes(item)) continue
+          out.push(item)
+        }
+        return out
+      }
+      const used = new Set()
+      if (Array.isArray(raw.packs)) {
+        for (const entry of raw.packs) {
+          if (entry === null || typeof entry !== 'object') continue
+          const name = typeof entry.name === 'string' ? entry.name.trim().slice(0, 80) : ''
+          let id = typeof entry.id === 'string' && PACK_ID_RE.test(entry.id) ? entry.id : ''
+          if (id === '' || used.has(id)) {
+            let n = 1
+            while (used.has(`pack-${n}`)) n += 1
+            id = `pack-${n}`
+          }
+          used.add(id)
+          state.packs.push({ id, name: name || id, skills: names(entry.skills), pinned: entry.pinned === true })
+        }
+      }
+      state.pinnedSkills = names(raw.pinnedSkills)
+      state.hiddenSkills = names(raw.hiddenSkills)
+      return state
+    }
+
+    /**
+     * Build the `/` skill rows with the skills-control organization: pinned
+     * packs, pinned skills, remaining packs, loose skills, then the Hidden pack
+     * (which stays last). A query searches every non-hidden skill, and
+     * `/pack-id/` or `/~hidden/` scopes the list inside one pack.
+     * @param {Array<{name: string, description: string, userOnly: boolean}>} skills - session catalog.
+     * @param {{packs: object[], pinnedSkills: string[], hiddenSkills: string[]}} control - normalized state.
+     * @param {string} query - text after `/` (may carry a pack prefix).
+     * @param {string} hiddenPackLabel - localized Hidden pack title, matched by a query.
+     */
+    function buildControlSkillRows(skills, control, query, hiddenPackLabel) {
+      const byName = new Map()
+      for (const skill of skills) {
+        if (!byName.has(skill.name)) byName.set(skill.name, skill)
+      }
+      if (byName.size === 0) return []
+      const hiddenNames = new Set(control.hiddenSkills)
+      const pinnedNames = new Set(control.pinnedSkills)
+      const hiddenRows = control.hiddenSkills.filter(name => byName.has(name)).map(name => byName.get(name))
+      const skillRow = skill => ({
+        key: `k:${skill.name}`,
+        kind: 'skill',
+        label: `/${skill.name}`,
+        detail: skill.description ?? '',
+        name: skill.name,
+        userOnly: skill.userOnly === true,
+        sectioned: true,
+      })
+      const scopeSkillRow = (skill, group) => ({ ...skillRow(skill), group, sectioned: false })
+
+      // Pack scope: `/<packId>/<filter>`; hidden scope: `~hidden/<filter>`.
+      const hiddenMatch = /^~hidden\/(.*)$/.exec(query)
+      if (hiddenMatch !== null) {
+        const filter = hiddenMatch[1]
+        let rows = hiddenRows.filter(skill => filter === '' || controlScore(skill.name, filter) > 0)
+        if (filter !== '') {
+          rows = [...rows].sort((left, right) => controlScore(right.name, filter) - controlScore(left.name, filter))
+        }
+        return rows.map(skill => scopeSkillRow(skill, 'hidden'))
+      }
+      const packMatch = /^([a-z0-9][a-z0-9-]*)\/(.*)$/.exec(query)
+      if (packMatch !== null) {
+        const pack = control.packs.find(entry => entry.id === packMatch[1])
+        if (pack !== undefined) {
+          const filter = packMatch[2]
+          let rows = []
+          for (const name of pack.skills) {
+            const skill = byName.get(name)
+            if (skill === undefined || hiddenNames.has(name)) continue
+            if (filter !== '' && controlScore(name, filter) === 0) continue
+            rows.push(skill)
+          }
+          if (filter !== '') {
+            rows = [...rows].sort((left, right) => controlScore(right.name, filter) - controlScore(left.name, filter))
+          }
+          return rows.map(skill => scopeSkillRow(skill, 'skills'))
+        }
+      }
+
+      const searching = query !== ''
+      const visiblePacks = control.packs.filter(pack =>
+        pack.skills.some(name => byName.has(name) && !hiddenNames.has(name)))
+      const packOf = new Map()
+      for (const pack of visiblePacks) {
+        for (const name of pack.skills) {
+          if (!packOf.has(name)) packOf.set(name, pack.id)
+        }
+      }
+      const rows = []
+      const packMatches = pack => !searching
+        || controlScore(pack.name, query) > 0
+        || controlScore(pack.id, query) > 0
+      const sortPacks = list => (searching
+        ? [...list].sort((left, right) =>
+          Math.max(controlScore(right.name, query), controlScore(right.id, query))
+          - Math.max(controlScore(left.name, query), controlScore(left.id, query)))
+        : list)
+      const sortSkills = list => (searching
+        ? [...list].sort((left, right) => controlScore(right.name, query) - controlScore(left.name, query))
+        : list)
+      const packRow = (pack, group) => ({
+        key: `p:${group}:${pack.id}`,
+        kind: 'pack',
+        group,
+        label: pack.name,
+        detail: '',
+        mention: `/${pack.id}/`,
+        count: pack.skills.filter(name => byName.has(name) && !hiddenNames.has(name)).length,
+        drill: true,
+        sectioned: true,
+      })
+
+      // 1. Pinned packs.
+      for (const pack of sortPacks(visiblePacks.filter(pack => pack.pinned && packMatches(pack)))) {
+        rows.push(packRow(pack, 'pinnedPacks'))
+      }
+      // 2. Pinned skills (hidden always wins over pin).
+      const pinnedSkills = []
+      for (const name of control.pinnedSkills) {
+        const skill = byName.get(name)
+        if (skill === undefined || hiddenNames.has(name)) continue
+        if (searching && controlScore(name, query) === 0) continue
+        pinnedSkills.push(skill)
+      }
+      for (const skill of sortSkills(pinnedSkills)) rows.push({ ...skillRow(skill), group: 'pinnedSkills' })
+      // 3. Remaining packs.
+      for (const pack of sortPacks(visiblePacks.filter(pack => !pack.pinned && packMatches(pack)))) {
+        rows.push(packRow(pack, 'packs'))
+      }
+      // 4. Skills. An empty query lists loose skills only; a typed query
+      // searches every non-hidden skill, including pack members.
+      const loose = []
+      for (const skill of skills) {
+        if (hiddenNames.has(skill.name) || pinnedNames.has(skill.name)) continue
+        if (!searching) {
+          if (packOf.has(skill.name)) continue
+          loose.push(skill)
+        } else {
+          if (controlScore(skill.name, query) === 0) continue
+          loose.push(skill)
+        }
+      }
+      for (const skill of sortSkills(loose)) rows.push({ ...skillRow(skill), group: 'skills' })
+      // 5. The Hidden pack, always last; a query also lists matching hidden skills.
+      if (hiddenRows.length > 0) {
+        const hiddenPackMatches = !searching
+          || controlScore(HIDDEN_PACK_ID, query) > 0
+          || controlScore('hidden', query) > 0
+          || controlScore(String(hiddenPackLabel ?? ''), query) > 0
+        if (hiddenPackMatches) {
+          rows.push({
+            key: 'p:hidden',
+            kind: 'pack',
+            group: 'hidden',
+            label: '',
+            detail: '',
+            mention: `/${HIDDEN_PACK_ID}/`,
+            count: hiddenRows.length,
+            drill: true,
+            hiddenPack: true,
+            sectioned: true,
+          })
+        }
+        if (searching) {
+          const matches = hiddenRows.filter(skill => controlScore(skill.name, query) > 0)
+          for (const skill of sortSkills(matches)) rows.push({ ...skillRow(skill), group: 'hidden' })
+        }
+      }
+      return rows
+    }
+
     /** Fuzzy rank of the composer's `/` menu: subsequence hits, prefixes first. */
     function rankByName(items, query) {
       const q = String(query ?? '').toLowerCase()
@@ -435,6 +665,36 @@ window.__ModuleLoader__.load({
       }
       const commandCache = new Map()
       const skillCache = new Map()
+      let controlCache = null
+      let controlFetchedAt = 0
+      let controlPending = null
+      /**
+       * Organization state of the optional `@local/dsh-skills-control` plugin,
+       * read from its Host route (`api/skills-control/state`). `null` when the
+       * plugin is absent or the route fails: the picker then stays the plain
+       * flat skill list.
+       */
+      const controlState = async () => {
+        if (typeof fetch !== 'function') return null
+        if (controlCache !== null && controlFetchedAt > 0 && Date.now() - controlFetchedAt < CONTROL_TTL_MS) return controlCache
+        if (controlPending !== null) return controlPending
+        controlPending = (async () => {
+          try {
+            const response = await fetch(CONTROL_STATE_URL, { cache: 'no-store' })
+            if (!response.ok) throw new Error(`HTTP ${response.status}`)
+            const data = await response.json()
+            controlCache = normalizeControlState(data)
+            controlFetchedAt = Date.now()
+          } catch (_unavailable) {
+            controlCache = null
+            controlFetchedAt = 0
+          } finally {
+            controlPending = null
+          }
+          return controlCache
+        })()
+        return controlPending
+      }
 
       const open = (chatId) => {
         if (chatId === undefined || chatId === null) return
@@ -574,38 +834,52 @@ window.__ModuleLoader__.load({
           const commands = faceOf('commands')
           const skills = faceOf('skills')
           if (commands === undefined && skills === undefined) return []
-          const [commandList, skillList] = await Promise.all([
+          const [commandList, skillList, control] = await Promise.all([
             commands === undefined ? Promise.resolve([]) : commandsOf(commands, sessionId),
             skills === undefined ? Promise.resolve([]) : skillsOf(skills, sessionId, signal),
+            controlState(),
           ])
           if (signal?.aborted === true) return []
           const query = String(token.query ?? '')
-          const commandRows = rankByName(
-            commandList.filter(item => item !== null && typeof item === 'object' && typeof item.name === 'string'),
-            query,
-          ).map(item => ({
+          const commandItems = commandList.filter(item => item !== null && typeof item === 'object' && typeof item.name === 'string')
+          // skills-control contributes a client-side `/skills` command (the
+          // manager dialog); it is not in the Host catalog, so add it while its
+          // plugin is present.
+          const hasSkillsCommand = commandItems.some(item => item.name === 'skills')
+          const manageSkillsRow = control !== null && !hasSkillsCommand
+          const rankable = manageSkillsRow
+            ? [...commandItems, { name: 'skills', description: '' }]
+            : commandItems
+          const commandRows = rankByName(rankable, query).map(item => ({
             key: `c:${item.name}`,
             kind: 'command',
             group: 'commands',
             label: `/${item.name}`,
             detail: typeof item.description === 'string' ? item.description : '',
             name: item.name,
+            ...(manageSkillsRow && item.name === 'skills' ? { manageSkills: true } : {}),
           }))
           // A skill that shares a name with a host command resolves to the
           // command in the composer, so the menu keeps only the command row.
           const commandNames = new Set(commandRows.map(row => row.name))
-          const skillRows = rankByName(
-            skillList.filter(item => item !== null && typeof item === 'object' && typeof item.name === 'string' && !commandNames.has(item.name)),
-            query,
-          ).map(item => ({
-            key: `k:${item.name}`,
-            kind: 'skill',
-            group: 'skills',
-            label: `/${item.name}`,
-            detail: typeof item.description === 'string' ? item.description : '',
-            name: item.name,
-            userOnly: item.modelInvocable === false,
-          }))
+          const baseSkills = skillList
+            .filter(item => item !== null && typeof item === 'object' && typeof item.name === 'string' && !commandNames.has(item.name))
+            .map(item => ({
+              name: item.name,
+              description: typeof item.description === 'string' ? item.description : '',
+              userOnly: item.modelInvocable === false,
+            }))
+          const skillRows = control === null
+            ? rankByName(baseSkills, query).map(item => ({
+              key: `k:${item.name}`,
+              kind: 'skill',
+              group: 'skills',
+              label: `/${item.name}`,
+              detail: item.description,
+              name: item.name,
+              userOnly: item.userOnly === true,
+            }))
+            : buildControlSkillRows(baseSkills, control, query, String(token.hiddenPackLabel ?? ''))
           // Every command and every skill is listed: the popup scrolls, so a
           // small global cap would silently hide half of the composer's menu.
           return [
@@ -866,6 +1140,7 @@ window.__ModuleLoader__.load({
     function SuggestionGlyph({ kind }) {
       if (kind === 'command') return h('span', { className: 'dfp-suggest-slash', 'aria-hidden': true }, '/')
       if (kind === 'skill') return h(IconSkill)
+      if (kind === 'pack') return h(IconFolder)
       if (kind === 'directory') return h(IconFolder)
       if (kind === 'session') return h(IconChat)
       return h(IconFile)
@@ -982,7 +1257,12 @@ window.__ModuleLoader__.load({
           abortRef.current = controller
           let rows = []
           try {
-            rows = await api.suggest(chatId, { trigger: token.trigger, query: token.query, quoted: token.quoted === true }, controller?.signal)
+            rows = await api.suggest(chatId, {
+              trigger: token.trigger,
+              query: token.query,
+              quoted: token.quoted === true,
+              hiddenPackLabel: t('suggest.hiddenPack'),
+            }, controller?.signal)
           } catch (_unavailable) {
             rows = []
           }
@@ -1027,12 +1307,12 @@ window.__ModuleLoader__.load({
         const after = value.slice(current.end)
         let insert
         if (row.kind === 'command') insert = `/${row.name} `
-        else if (row.kind === 'directory') insert = row.mention
+        else if (row.kind === 'directory' || row.kind === 'pack') insert = row.mention
         else insert = `${row.mention} `
         const next = before + insert + after
         const caret = before.length + insert.length
         setDraft(next)
-        if (row.kind === 'directory') refreshFrom(next, caret)
+        if (row.kind === 'directory' || row.kind === 'pack') refreshFrom(next, caret)
         else closeSuggestion()
         const place = () => {
           const element = editorRef.current
@@ -1120,29 +1400,38 @@ window.__ModuleLoader__.load({
 
       const suggestionOpen = suggestion !== null
       const activeRow = suggestionOpen ? suggestion.rows[suggestion.index] : undefined
+      const rowLabel = (row) => (row.hiddenPack === true ? t('suggest.hiddenPack') : row.label)
       const rowDetail = (row) => {
+        if (row.manageSkills === true) return t('suggest.manageSkills')
+        if (row.kind === 'pack') return t('suggest.packCount', { count: row.count ?? 0 })
         if (row.userOnly !== true) return row.detail
         return row.detail === '' ? t('suggest.userOnly') : `${t('suggest.userOnly')} · ${row.detail}`
       }
       const groupLabels = {
         commands: t('suggest.group.commands'),
         skills: t('suggest.group.skills'),
+        pinnedPacks: t('suggest.group.pinnedPacks'),
+        pinnedSkills: t('suggest.group.pinnedSkills'),
+        packs: t('suggest.group.packs'),
+        hidden: t('suggest.group.hidden'),
         files: t('suggest.group.files'),
         sessions: t('suggest.group.sessions'),
       }
       // An empty query opens the whole menu, where the composer shows section
-      // headings; a typed query narrows the rows and drops the headings.
-      const showGroups = suggestionOpen && suggestion.query === ''
+      // headings; a typed query drops them, except for rows that carry an
+      // explicit section (skills-control's pinned/pack/hidden groups).
       const suggestionItems = []
       if (suggestionOpen) {
         let lastGroup
         suggestion.rows.forEach((row, index) => {
-          if (showGroups && row.group !== undefined && row.group !== lastGroup) {
-            suggestionItems.push(h('div', {
-              key: `g:${row.group}`,
-              className: 'dfp-suggest-head',
-              role: 'presentation',
-            }, groupLabels[row.group] ?? row.group))
+          if (row.group !== undefined && row.group !== lastGroup) {
+            if (suggestion.query === '' || row.sectioned === true) {
+              suggestionItems.push(h('div', {
+                key: `g:${row.group}`,
+                className: 'dfp-suggest-head',
+                role: 'presentation',
+              }, groupLabels[row.group] ?? row.group))
+            }
           }
           if (row.group !== undefined) lastGroup = row.group
           suggestionItems.push(h('button', {
@@ -1159,7 +1448,7 @@ window.__ModuleLoader__.load({
             },
           },
             h(SuggestionGlyph, { kind: row.kind }),
-            h('span', { className: 'dfp-suggest-label' }, row.label),
+            h('span', { className: 'dfp-suggest-label' }, rowLabel(row)),
             rowDetail(row) === ''
               ? null
               : h('span', { className: 'dfp-suggest-detail', title: rowDetail(row) }, rowDetail(row))))

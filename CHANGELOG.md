@@ -4,6 +4,24 @@ All notable changes to this plugin are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## 1.4.0 - 2026-12-19
+
+### Added
+
+- Support for `@local/dsh-skills-control` inside the prompt window's `/`
+  chooser. The window reads the plugin's organization state from its Host route
+  (`api/skills-control/state`, cached for a few seconds) and mirrors its skill
+  menu: pinned packs first, pinned skills, remaining packs, loose skills, and the
+  Hidden pack last. Pack rows show their skill count and drill into `/pack-id/`
+  (backspace to go back); typing a query searches every non-hidden skill
+  including pack members; `/~hidden/` lists hidden skills, which stay selectable
+  and usable as a typed `/name`. The skills-control section headings are shown
+  even while typing, matching its grouped menu.
+- While skills-control is present, its client-side `/skills` command appears in
+  the Commands group; picking it and sending opens the manager dialog through
+  the composer. Without the plugin (or when its route fails) the chooser falls
+  back to the plain flat skill list and no `/skills` row is added.
+
 ## 1.3.2 - 2026-12-19
 
 ### Fixed

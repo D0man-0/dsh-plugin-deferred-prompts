@@ -75,6 +75,24 @@ Suggestions need the Web GUI's Host gateway (`remote.commands`, `remote.skills`,
 `remote.fileReferences`, `remote.sessionReferenceResolver`); without it the
 window works as usual and the list simply stays empty.
 
+### Skills control (`@local/dsh-skills-control`)
+
+When the optional **Skill control** plugin is installed, the `/` chooser follows
+its organization: the window reads the plugin's state from its Host route
+(`api/skills-control/state`, cached for a few seconds) and lays the skills out
+the way the composer does. **Pinned packs** come first, then **pinned skills**,
+**packs**, loose **skills**, and the **Hidden** pack last. A pack row shows how
+many skills it holds and drills into `/pack-id/` (backspace to go back); typing a
+query searches every non-hidden skill, including pack members; `/~hidden/` lists
+the hidden skills. Hidden skills stay selectable and still work as a typed
+`/name`. While the plugin is present its client-side `/skills` command also
+appears in the Commands group: picking it and sending opens the manager dialog
+through the composer.
+
+Without the plugin (or when its route fails) the chooser falls back to the plain
+flat skill list. Managing packs, pins, and visibility still happens in the
+plugin's own manager dialog, not in this window.
+
 ## Limits
 
 - The prompt list is shared (one list for all chats); each chat has its own
@@ -155,6 +173,23 @@ again.
 Подсказки требуют шлюз хоста (`remote.commands`, `remote.skills`,
 `remote.fileReferences`, `remote.sessionReferenceResolver`); без него окно
 работает как обычно, а список остаётся пустым.
+
+### Управление скиллами (`@local/dsh-skills-control`)
+
+Если установлен необязательный плагин **Skill control**, список `/` следует его
+организации: окно читает состояние плагина с его хост-маршрута
+(`api/skills-control/state`, кэш на несколько секунд) и раскладывает скиллы так
+же, как композер. Сначала **закреплённые паки**, затем **закреплённые скиллы**,
+**паки**, свободные **скиллы** и последним — пак **«Скрытые»**. У строки пака
+видно число скиллов, а выбор открывает `/pack-id/` (Backspace — назад); запрос
+ищет все нескрытые скиллы, включая скиллы внутри паков; `/~hidden/` показывает
+скрытые. Скрытые скиллы остаются доступны для выбора и работают как набранное
+`/name`. Пока плагин установлен, в группе «Команды» появляется его клиентская
+команда `/skills`: выбор и отправка открывают диалог управления через композер.
+
+Без плагина (или если его маршрут недоступен) список возвращается к плоскому
+перечню скиллов. Создание паков, закрепление и видимость по-прежнему меняются в
+собственном диалоге плагина, а не в этом окне.
 
 Ограничения: список промптов общий для всех чатов, а окно у каждого чата своё;
 всё локально для этого браузера; команды выполняются через отправку композера —

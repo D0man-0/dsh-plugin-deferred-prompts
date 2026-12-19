@@ -118,6 +118,15 @@ const remote = {
           value: { skills: Array.from({ length: 25 }, (_, i) => ({ name: `skill-${i}`, description: 'skill', modelInvocable: true })) },
         }
       }
+      if (String(request?.sessionId) === 'chat-ctrl') {
+        return {
+          ok: true,
+          value: {
+            skills: ['skill-packed-pinned', 'skill-in-pack', 'skill-b', 'skill-pinned', 'skill-hidden', 'skill-loose']
+              .map(name => ({ name, description: `desc ${name}`, modelInvocable: name !== 'skill-pinned' })),
+          },
+        }
+      }
       return {
         ok: true,
         value: {
@@ -495,6 +504,81 @@ assert.equal(slashMany[49].name, 'skill-24', 'last skill is not truncated')
 assert.equal(commandListCalls.length, 2, 'chat-many pulls its own catalog')
 assert.equal(skillListCalls.length, 2, 'chat-many pulls its own skill catalog')
 
+// ------------------------------ @local/dsh-skills-control integration ---------
+
+// Its organization state is read from the Host route, the same one its own
+// client uses. No fetch → no organization (flat list, no `/skills` row).
+assert.equal(typeof sandbox.fetch, 'undefined', 'sandbox has no fetch before the control tests')
+const flat = await api.suggest('chat-ctrl', { trigger: '/', query: '' }, undefined)
+assert.deepEqual(plain(flat.filter(row => row.kind === 'skill').map(row => row.name)),
+  ['skill-packed-pinned', 'skill-in-pack', 'skill-b', 'skill-pinned', 'skill-hidden', 'skill-loose'], 'flat skill list without skills-control')
+assert.equal(flat.some(row => row.name === 'skills'), false, 'no /skills row without skills-control')
+
+const controlPayload = {
+  version: 1,
+  packs: [
+    { id: 'pack-a', name: 'Pack A', skills: ['skill-packed-pinned', 'skill-in-pack'], pinned: true },
+    { id: 'pack-b', name: 'Pack B', skills: ['skill-b'], pinned: false },
+  ],
+  pinnedSkills: ['skill-pinned'],
+  hiddenSkills: ['skill-hidden'],
+}
+let controlEnabled = false
+sandbox.fetch = async (url) => {
+  if (controlEnabled && String(url) === 'api/skills-control/state') {
+    return { ok: true, status: 200, json: async () => controlPayload }
+  }
+  return { ok: false, status: 404, json: async () => ({}) }
+}
+
+// A broken/absent route keeps the plain flat list (and no /skills row).
+const broken = await api.suggest('chat-ctrl', { trigger: '/', query: '' }, undefined)
+assert.equal(broken.some(row => row.name === 'skills'), false, 'no /skills row when the state route fails')
+assert.deepEqual(plain(broken.filter(row => row.kind === 'skill').map(row => row.name)),
+  ['skill-packed-pinned', 'skill-in-pack', 'skill-b', 'skill-pinned', 'skill-hidden', 'skill-loose'], 'flat list when the state route fails')
+
+controlEnabled = true
+const ctrlAll = await api.suggest('chat-ctrl', { trigger: '/', query: '', hiddenPackLabel: 'Hidden' }, undefined)
+const ctrlLabels = ctrlAll.map(row => (row.hiddenPack === true ? '<hidden-pack>' : row.label))
+assert.deepEqual(plain(ctrlLabels), ['/compact', '/model', '/permission', '/skills', 'Pack A', '/skill-pinned', 'Pack B', '/skill-loose', '<hidden-pack>'], 'pinned packs, pinned skills, packs, loose skills, hidden pack')
+assert.deepEqual(plain(ctrlAll.map(row => row.group)),
+  ['commands', 'commands', 'commands', 'commands', 'pinnedPacks', 'pinnedSkills', 'packs', 'skills', 'hidden'], 'control sections')
+const skillsCommand = ctrlAll.find(row => row.name === 'skills')
+assert.equal(skillsCommand?.manageSkills, true, '/skills manager row flagged')
+assert.equal(skillsCommand?.kind, 'command')
+const packA = ctrlAll.find(row => row.label === 'Pack A')
+assert.deepEqual(plain({ kind: packA.kind, mention: packA.mention, count: packA.count, drill: packA.drill, sectioned: packA.sectioned, group: packA.group }),
+  { kind: 'pack', mention: '/pack-a/', count: 2, drill: true, sectioned: true, group: 'pinnedPacks' }, 'pack row drills into /pack-a/')
+const hiddenPack = ctrlAll.find(row => row.hiddenPack === true)
+assert.deepEqual(plain({ kind: hiddenPack.kind, mention: hiddenPack.mention, count: hiddenPack.count }),
+  { kind: 'pack', mention: '/~hidden/', count: 1 }, 'hidden pack row')
+const pinnedSkill = ctrlAll.find(row => row.name === 'skill-pinned')
+assert.equal(pinnedSkill?.userOnly, true, 'skill row keeps the user-only flag')
+assert.equal(pinnedSkill?.sectioned, true, 'organized skill rows are sectioned')
+assert.equal(ctrlAll.some(row => row.name === 'skill-hidden'), false, 'hidden skill is not listed loose')
+assert.equal(ctrlAll.find(row => row.name === 'skill-loose')?.group, 'skills', 'loose skill row')
+
+// Typing a query searches every non-hidden skill, including pack members.
+const searched = await api.suggest('chat-ctrl', { trigger: '/', query: 'packed', hiddenPackLabel: 'Hidden' }, undefined)
+assert.deepEqual(plain(searched.filter(row => row.kind === 'skill').map(row => row.name)), ['skill-packed-pinned'], 'query finds a skill inside a pack')
+
+// `/pack-a/` scopes the list to that pack's skills.
+const packScope = await api.suggest('chat-ctrl', { trigger: '/', query: 'pack-a/', hiddenPackLabel: 'Hidden' }, undefined)
+assert.deepEqual(plain(packScope.map(row => row.name)), ['skill-packed-pinned', 'skill-in-pack'], 'pack scope lists its skills')
+assert.equal(packScope[0].group, 'skills', 'pack scope rows carry the skills group')
+assert.equal(packScope[0].sectioned, false, 'pack scope rows are not sectioned')
+
+// `/~hidden/` shows only hidden skills; a hidden query finds the Hidden pack too.
+const hiddenScope = await api.suggest('chat-ctrl', { trigger: '/', query: '~hidden/', hiddenPackLabel: 'Hidden' }, undefined)
+assert.deepEqual(plain(hiddenScope.map(row => row.name)), ['skill-hidden'], 'hidden scope lists hidden skills')
+assert.equal(hiddenScope[0].group, 'hidden')
+assert.equal(hiddenScope[0].sectioned, false)
+const hiddenSearch = await api.suggest('chat-ctrl', { trigger: '/', query: 'hidden', hiddenPackLabel: 'Hidden' }, undefined)
+assert.equal(hiddenSearch.some(row => row.hiddenPack === true), true, 'query finds the Hidden pack')
+assert.equal(hiddenSearch.find(row => row.name === 'skill-hidden')?.group, 'hidden', 'matching hidden skill found by query')
+controlEnabled = false
+
+
 // @ references: files (quoted mentions for spaces, invalid paths dropped), then sessions.
 const atAll = await api.suggest('chat-1', { trigger: '@', query: '' }, undefined)
 const atRows = plain(atAll)
@@ -548,7 +632,7 @@ assert.equal(saved.windows['chat-2'].open, false, 'chat-2 window closed state sa
 
 // ------------------------------------------------------------- style contract
 
-for (const className of ['dfp-trigger', 'dfp-badge', 'dfp-window', 'dfp-titlebar', 'dfp-body', 'dfp-list', 'dfp-card', 'dfp-btn', 'dfp-btn-primary', 'dfp-textarea', 'dfp-notice', 'dfp-empty', 'dfp-resize', 'dfp-suggest', 'dfp-suggest-row', 'dfp-card-foot', 'dfp-icon-btn', 'dfp-spin', 'dfp-more', 'dfp-count']) {
+for (const className of ['dfp-trigger', 'dfp-badge', 'dfp-window', 'dfp-titlebar', 'dfp-body', 'dfp-list', 'dfp-card', 'dfp-btn', 'dfp-btn-primary', 'dfp-textarea', 'dfp-notice', 'dfp-empty', 'dfp-resize', 'dfp-suggest', 'dfp-suggest-row', 'dfp-suggest-head', 'dfp-card-foot', 'dfp-icon-btn', 'dfp-spin', 'dfp-more', 'dfp-count']) {
   assert.ok(source.includes(`.${className}`), `stylesheet defines .${className}`)
   assert.ok(source.includes(className), `markup uses ${className}`)
 }
