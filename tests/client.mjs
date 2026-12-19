@@ -112,6 +112,12 @@ const remote = {
   skills: {
     list: async (request, signal) => {
       skillListCalls.push(String(request?.sessionId))
+      if (String(request?.sessionId) === 'chat-many') {
+        return {
+          ok: true,
+          value: { skills: Array.from({ length: 25 }, (_, i) => ({ name: `skill-${i}`, description: 'skill', modelInvocable: true })) },
+        }
+      }
       return {
         ok: true,
         value: {
@@ -127,6 +133,9 @@ const remote = {
   commands: {
     list: async (sessionId) => {
       commandListCalls.push(String(sessionId))
+      if (String(sessionId) === 'chat-many') {
+        return { ok: true, value: Array.from({ length: 25 }, (_, i) => ({ name: `cmd-${i}`, description: 'command' })) }
+      }
       return {
         ok: true,
         value: [
@@ -448,6 +457,7 @@ assert.ok(sendLog.some(entry => entry.kind === 'prompt'), 'subagent chat goes th
 // fuzzy-ranked by name, prefix hits first; both catalogs cached per chat.
 const slashAll = await api.suggest('chat-1', { trigger: '/', query: '' }, undefined)
 assert.deepEqual(plain(slashAll.map(row => row.kind)), ['command', 'command', 'command', 'skill', 'skill'], 'commands first, then skills')
+assert.deepEqual(plain(slashAll.map(row => row.group)), ['commands', 'commands', 'commands', 'skills', 'skills'], 'rows carry their menu section')
 assert.deepEqual(plain(slashAll.map(row => row.label)), ['/compact', '/model', '/permission', '/ui-ux-pro-max', '/dsh-doc'])
 assert.equal(slashAll.filter(row => row.name === 'compact').length, 1, 'a skill shadowed by a host command is hidden')
 assert.equal(slashAll[4].userOnly, true, 'model-invocation-disabled skill flagged')
@@ -473,6 +483,18 @@ assert.deepEqual(plain(slashSub), [], 'no commands for a subagent chat')
 assert.equal(commandListCalls.length, 1, 'subagent chat does not pull the command catalog')
 assert.equal(skillListCalls.length, 1, 'subagent chat does not pull the skill catalog')
 
+// Large catalogs are listed in full: commands and skills are capped
+// separately, so a big command list cannot push the skills out of the menu.
+const slashMany = await api.suggest('chat-many', { trigger: '/', query: '' }, undefined)
+assert.equal(slashMany.length, 50, '25 commands + 25 skills listed')
+assert.equal(slashMany[0].name, 'cmd-0', 'commands first')
+assert.equal(slashMany[24].name, 'cmd-24')
+assert.equal(slashMany[25].group, 'skills', 'skills follow the commands')
+assert.equal(slashMany[25].name, 'skill-0')
+assert.equal(slashMany[49].name, 'skill-24', 'last skill is not truncated')
+assert.equal(commandListCalls.length, 2, 'chat-many pulls its own catalog')
+assert.equal(skillListCalls.length, 2, 'chat-many pulls its own skill catalog')
+
 // @ references: files (quoted mentions for spaces, invalid paths dropped), then sessions.
 const atAll = await api.suggest('chat-1', { trigger: '@', query: '' }, undefined)
 const atRows = plain(atAll)
@@ -484,6 +506,7 @@ assert.equal(atRows[2].mention, '@"my file.txt"', 'spaces use the quoted grammar
 assert.equal(atRows[3].kind, 'session')
 assert.equal(atRows[3].mention, '@[Session title](dsh-session:s-1)')
 assert.equal(atRows[4].detail, 'D:/work', 'other workspace shown')
+assert.deepEqual(atRows.map(row => row.group), ['files', 'files', 'files', 'sessions', 'sessions'], 'reference rows carry their section')
 assert.equal(atRows.some(row => row.label.startsWith('bad')), false, 'unrepresentable paths dropped')
 
 // An explicitly opened quote keeps files only, with quoted mentions.

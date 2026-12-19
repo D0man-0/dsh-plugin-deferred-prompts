@@ -35,7 +35,8 @@ window.__ModuleLoader__.load({
     const EDGE = 20
     const NOTICE_MS = 8000
     const SUGGEST_DEBOUNCE_MS = 90
-    const SUGGEST_LIMIT = 20
+    /** Per-source cap; commands and skills are both listed in full (the popup scrolls). */
+    const SUGGEST_GROUP_LIMIT = 200
     const COMMAND_TTL_MS = 60000
     const LISTBOX_ID = 'dfp-suggest-list'
 
@@ -72,6 +73,10 @@ window.__ModuleLoader__.load({
       'suggest.loading': 'Loading…',
       'suggest.noMatches': 'No matches',
       'suggest.userOnly': 'user-only',
+      'suggest.group.commands': 'Commands',
+      'suggest.group.skills': 'Skills',
+      'suggest.group.files': 'Files',
+      'suggest.group.sessions': 'Sessions',
       'hint.ctrlEnter': 'Ctrl+Enter',
     }
 
@@ -106,6 +111,10 @@ window.__ModuleLoader__.load({
       'suggest.loading': 'Загрузка…',
       'suggest.noMatches': 'Нет совпадений',
       'suggest.userOnly': 'только для пользователей',
+      'suggest.group.commands': 'Команды',
+      'suggest.group.skills': 'Скиллы',
+      'suggest.group.files': 'Файлы',
+      'suggest.group.sessions': 'Сессии',
       'hint.ctrlEnter': 'Ctrl+Enter',
     }
 
@@ -140,6 +149,10 @@ window.__ModuleLoader__.load({
       'suggest.loading': '加载中…',
       'suggest.noMatches': '没有匹配项',
       'suggest.userOnly': '仅用户',
+      'suggest.group.commands': '命令',
+      'suggest.group.skills': '技能',
+      'suggest.group.files': '文件',
+      'suggest.group.sessions': '会话',
       'hint.ctrlEnter': 'Ctrl+Enter',
     }
 
@@ -214,6 +227,7 @@ window.__ModuleLoader__.load({
 .dfp-suggest-label{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .dfp-suggest-detail{flex:none;max-width:55%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-align:right;font-size:11px;line-height:15px;color:var(--dsw-alias-label-tertiary)}
 .dfp-suggest-empty{padding:8px;font-size:12px;line-height:16px;color:var(--dsw-alias-label-tertiary);text-align:center}
+.dfp-suggest-head{flex:none;padding:4px 8px 2px;font-size:11px;line-height:15px;color:var(--dsw-alias-label-tertiary)}
 .dfp-resize{position:absolute;right:0;bottom:0;width:16px;height:16px;cursor:nwse-resize;touch-action:none}
 .dfp-resize::after{content:'';position:absolute;right:4px;bottom:4px;width:7px;height:7px;border-right:1.5px solid var(--dsw-alias-label-dimmed);border-bottom:1.5px solid var(--dsw-alias-label-dimmed);border-radius:0 0 2px 0}
 @media (prefers-reduced-motion: reduce){.dfp-spin{animation:none}}
@@ -572,6 +586,7 @@ window.__ModuleLoader__.load({
           ).map(item => ({
             key: `c:${item.name}`,
             kind: 'command',
+            group: 'commands',
             label: `/${item.name}`,
             detail: typeof item.description === 'string' ? item.description : '',
             name: item.name,
@@ -585,12 +600,18 @@ window.__ModuleLoader__.load({
           ).map(item => ({
             key: `k:${item.name}`,
             kind: 'skill',
+            group: 'skills',
             label: `/${item.name}`,
             detail: typeof item.description === 'string' ? item.description : '',
             name: item.name,
             userOnly: item.modelInvocable === false,
           }))
-          return [...commandRows, ...skillRows].slice(0, SUGGEST_LIMIT)
+          // Every command and every skill is listed: the popup scrolls, so a
+          // small global cap would silently hide half of the composer's menu.
+          return [
+            ...commandRows.slice(0, SUGGEST_GROUP_LIMIT),
+            ...skillRows.slice(0, SUGGEST_GROUP_LIMIT),
+          ]
         }
         const quoted = token.quoted === true
         const filesFace = faceOf('fileReferences')
@@ -604,6 +625,7 @@ window.__ModuleLoader__.load({
         const [filesResult, sessionsResult] = await Promise.all([filesPromise, sessionsPromise])
         if (signal?.aborted === true) return []
         const rows = []
+        let fileRows = 0
         const fileValue = filesResult !== null && filesResult.ok === true && Array.isArray(filesResult.value)
           ? filesResult.value
           : []
@@ -617,15 +639,18 @@ window.__ModuleLoader__.load({
           rows.push({
             key: `f:${candidate.kind}:${path}`,
             kind: directory ? 'directory' : 'file',
+            group: 'files',
             label: `${path.slice(slash + 1)}${directory ? '/' : ''}`,
             detail: slash < 0 ? '' : path.slice(0, slash),
             mention,
           })
-          if (rows.length >= SUGGEST_LIMIT) break
+          fileRows += 1
+          if (fileRows >= SUGGEST_GROUP_LIMIT) break
         }
         const sessionValue = sessionsResult !== null && sessionsResult.ok === true && Array.isArray(sessionsResult.value)
           ? sessionsResult.value
           : []
+        let sessionRows = 0
         for (const candidate of sessionValue) {
           if (candidate === null || typeof candidate !== 'object') continue
           if (typeof candidate.mention !== 'string' || candidate.mention === '') continue
@@ -635,13 +660,15 @@ window.__ModuleLoader__.load({
           rows.push({
             key: `s:${candidate.sessionId}`,
             kind: 'session',
+            group: 'sessions',
             label,
             detail: candidate.sameWorkspace === true || typeof candidate.cwd !== 'string' ? '' : candidate.cwd,
             mention: candidate.mention,
           })
-          if (rows.length >= SUGGEST_LIMIT) break
+          sessionRows += 1
+          if (sessionRows >= SUGGEST_GROUP_LIMIT) break
         }
-        return rows.slice(0, SUGGEST_LIMIT)
+        return rows
       }
 
       /** Route a `/` command line through the composer's own submit. */
@@ -1097,6 +1124,47 @@ window.__ModuleLoader__.load({
         if (row.userOnly !== true) return row.detail
         return row.detail === '' ? t('suggest.userOnly') : `${t('suggest.userOnly')} · ${row.detail}`
       }
+      const groupLabels = {
+        commands: t('suggest.group.commands'),
+        skills: t('suggest.group.skills'),
+        files: t('suggest.group.files'),
+        sessions: t('suggest.group.sessions'),
+      }
+      // An empty query opens the whole menu, where the composer shows section
+      // headings; a typed query narrows the rows and drops the headings.
+      const showGroups = suggestionOpen && suggestion.query === ''
+      const suggestionItems = []
+      if (suggestionOpen) {
+        let lastGroup
+        suggestion.rows.forEach((row, index) => {
+          if (showGroups && row.group !== undefined && row.group !== lastGroup) {
+            suggestionItems.push(h('div', {
+              key: `g:${row.group}`,
+              className: 'dfp-suggest-head',
+              role: 'presentation',
+            }, groupLabels[row.group] ?? row.group))
+          }
+          if (row.group !== undefined) lastGroup = row.group
+          suggestionItems.push(h('button', {
+            key: row.key,
+            type: 'button',
+            role: 'option',
+            id: `dfp-suggest-option-${index}`,
+            'aria-selected': index === suggestion.index,
+            className: 'dfp-suggest-row',
+            'data-active': index === suggestion.index ? '' : undefined,
+            onMouseDown: (event) => { event.preventDefault(); pickSuggestion(row) },
+            onMouseEnter: () => {
+              setSuggestion(current => (current !== null && current.index !== index ? { ...current, index } : current))
+            },
+          },
+            h(SuggestionGlyph, { kind: row.kind }),
+            h('span', { className: 'dfp-suggest-label' }, row.label),
+            rowDetail(row) === ''
+              ? null
+              : h('span', { className: 'dfp-suggest-detail', title: rowDetail(row) }, rowDetail(row))))
+        })
+      }
 
       return h('div', { className: 'dfp-body' },
         notice === null
@@ -1132,24 +1200,7 @@ window.__ModuleLoader__.load({
               suggestion.rows.length === 0
                 ? h('div', { className: 'dfp-suggest-empty' },
                   suggestion.loading === true ? t('suggest.loading') : t('suggest.noMatches'))
-                : suggestion.rows.map((row, index) => h('button', {
-                  key: row.key,
-                  type: 'button',
-                  role: 'option',
-                  id: `dfp-suggest-option-${index}`,
-                  'aria-selected': index === suggestion.index,
-                  className: 'dfp-suggest-row',
-                  'data-active': index === suggestion.index ? '' : undefined,
-                  onMouseDown: (event) => { event.preventDefault(); pickSuggestion(row) },
-                  onMouseEnter: () => {
-                    setSuggestion(current => (current !== null && current.index !== index ? { ...current, index } : current))
-                  },
-                },
-                  h(SuggestionGlyph, { kind: row.kind }),
-                  h('span', { className: 'dfp-suggest-label' }, row.label),
-                  rowDetail(row) === ''
-                    ? null
-                    : h('span', { className: 'dfp-suggest-detail', title: rowDetail(row) }, rowDetail(row)))))
+                : suggestionItems)
             : null,
           editingId === null ? null : h('div', { className: 'dfp-editing-hint' }, t('editor.editing')),
           h('textarea', {

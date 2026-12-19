@@ -66,6 +66,11 @@ While you type, the editor offers the same candidates the composer offers:
 list, and clicking a row inserts it. A line starting with `/` followed by
 arguments (like `/goal ...`) is left alone, as in the chat.
 
+The list is the whole menu, not a sample: every host command and every skill the
+chat's composer would offer is there, and the popup scrolls through them. With
+an empty query the rows are grouped under section headings (Commands, Skills,
+Files, Sessions); typing a query narrows the rows and drops the headings.
+
 Suggestions need the Web GUI's Host gateway (`remote.commands`, `remote.skills`,
 `remote.fileReferences`, `remote.sessionReferenceResolver`); without it the
 window works as usual and the list simply stays empty.
@@ -141,6 +146,11 @@ again.
 `Up`/`Down` двигают выделение, `Enter` или `Tab` вставляют, `Escape` закрывает
 список, клик по строке тоже вставляет. Строка с `/` и аргументами (например
 `/goal ...`) не перехватывается, как и в чате.
+
+Список — это всё меню, а не выборка: в нём все хост-команды и все скиллы,
+которые предложил бы композер этого чата, список прокручивается. При пустом
+запросе строки сгруппированы под заголовками (Команды, Скиллы, Файлы, Сессии);
+набранный запрос сужает строки и убирает заголовки.
 
 Подсказки требуют шлюз хоста (`remote.commands`, `remote.skills`,
 `remote.fileReferences`, `remote.sessionReferenceResolver`); без него окно

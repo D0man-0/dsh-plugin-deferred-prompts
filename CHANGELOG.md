@@ -4,6 +4,23 @@ All notable changes to this plugin are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## 1.3.2 - 2026-12-19
+
+### Fixed
+
+- The `/` chooser no longer drops most skills: the combined list was capped at
+  20 rows, so a normal command catalog left room for only a couple of skills.
+  Commands and skills are now each listed up to 200 rows (the popup scrolls),
+  so the menu shows the same commands and skills the composer's slash menu
+  shows. Reference rows are capped per source (files, sessions) instead of one
+  shared budget.
+
+### Added
+
+- Section headings ("Commands", "Skills", "Files", "Sessions") in the chooser
+  while the trigger query is empty, matching the composer's grouped menu; a
+  typed query narrows the rows and drops the headings.
+
 ## 1.3.1 - 2026-12-19
 
 ### Fixed
