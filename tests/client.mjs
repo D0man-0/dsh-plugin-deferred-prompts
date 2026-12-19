@@ -114,11 +114,13 @@ const remote = {
       skillListCalls.push(String(request?.sessionId))
       return {
         ok: true,
-        value: [
-          { name: 'ui-ux-pro-max', description: 'UI/UX design intelligence', modelInvocable: true },
-          { name: 'dsh-doc', description: 'DSH facts', modelInvocable: false },
-          { name: 'compact', description: 'Skill sharing a host command name', modelInvocable: true },
-        ],
+        value: {
+          skills: [
+            { name: 'ui-ux-pro-max', description: 'UI/UX design intelligence', modelInvocable: true },
+            { name: 'dsh-doc', description: 'DSH facts', modelInvocable: false },
+            { name: 'compact', description: 'Skill sharing a host command name', modelInvocable: true },
+          ],
+        },
       }
     },
   },

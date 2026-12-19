@@ -535,7 +535,11 @@ window.__ModuleLoader__.load({
         if (cached !== undefined && Date.now() - cached.at < COMMAND_TTL_MS) return cached.list
         const result = await call(() => skills.list?.({ sessionId }, signal))
         if (result === null || result.ok !== true) return []
-        const list = Array.isArray(result.value) ? result.value : []
+        // `skills/list` answers `{ skills: SkillEntry[] }`; accept a bare array too.
+        const value = result.value
+        const list = Array.isArray(value)
+          ? value
+          : (value !== null && typeof value === 'object' && Array.isArray(value.skills) ? value.skills : [])
         skillCache.set(String(sessionId), { list, at: Date.now() })
         return list
       }
