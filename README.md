@@ -7,7 +7,7 @@
 Keep prompts you do not want to forget in a floating window, and send any of them
 to the current chat with one click.
 
-[![CI](https://github.com/OWNER/dsh-plugin-deferred-prompts/actions/workflows/ci.yml/badge.svg)](https://github.com/OWNER/dsh-plugin-deferred-prompts/actions/workflows/ci.yml)
+[![CI](https://github.com/D0man-0/dsh-plugin-deferred-prompts/actions/workflows/ci.yml/badge.svg)](https://github.com/D0man-0/dsh-plugin-deferred-prompts/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 ![DSH 0.2.2-rc.5+](https://img.shields.io/badge/DSH-0.2.2--rc.5%2B-4f46e5)
 
@@ -50,7 +50,7 @@ In DSH open **Plugins → Add plugin**, paste the repository link, and press
 **Install**:
 
 ```
-https://github.com/OWNER/dsh-plugin-deferred-prompts
+https://github.com/D0man-0/dsh-plugin-deferred-prompts
 ```
 
 When the install finishes, choose **Enable now** (or keep **Deferred prompts**
@@ -168,7 +168,7 @@ you enable it again.
 ### Установка
 
 В DSH откройте «Плагины» → «Добавить плагин», вставьте
-`https://github.com/OWNER/dsh-plugin-deferred-prompts` (или укажите путь к папке
+`https://github.com/D0man-0/dsh-plugin-deferred-prompts` (или укажите путь к папке
 клона с `package.json`) и подтвердите установку; затем включите
 **Отложенные промпты**.
 
@@ -274,4 +274,4 @@ on Node 20, 22, and 24.
 ## Feedback
 
 Found a bug or have an idea? Open an issue at
-[github.com/OWNER/dsh-plugin-deferred-prompts/issues](https://github.com/OWNER/dsh-plugin-deferred-prompts/issues).
+[github.com/D0man-0/dsh-plugin-deferred-prompts/issues](https://github.com/D0man-0/dsh-plugin-deferred-prompts/issues).

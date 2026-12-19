@@ -6,11 +6,11 @@
   "author": "Doman_ <potrusaevd@gmail.com>",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/OWNER/dsh-plugin-deferred-prompts.git"
+    "url": "git+https://github.com/D0man-0/dsh-plugin-deferred-prompts.git"
   },
-  "homepage": "https://github.com/OWNER/dsh-plugin-deferred-prompts#readme",
+  "homepage": "https://github.com/D0man-0/dsh-plugin-deferred-prompts#readme",
   "bugs": {
-    "url": "https://github.com/OWNER/dsh-plugin-deferred-prompts/issues"
+    "url": "https://github.com/D0man-0/dsh-plugin-deferred-prompts/issues"
   },
   "type": "module",
   "icon": "./icon.svg",

@@ -1,59 +1,42 @@
-# Publishing to GitHub
+# Publishing and releases
 
-This folder is a standalone Git repository, prepared for GitHub as
-**`dsh-plugin-deferred-prompts`** (the package name in `package.json`). Nothing has been pushed
-yet.
+This repository is published at
+[github.com/D0man-0/dsh-plugin-deferred-prompts](https://github.com/D0man-0/dsh-plugin-deferred-prompts).
 
-## 1. Fill in the GitHub account
+## Repository links
 
-Repository links in `package.json`, `README.md`, and this file use the
-`OWNER` placeholder (`https://github.com/OWNER/dsh-plugin-deferred-prompts`). Set your GitHub
-login once:
+`package.json`, `README.md`, and this file carry the GitHub account in their
+links. If the repository moves to another account, update them in one step:
 
 ```sh
 node scripts/set-github-owner.mjs <github-login>
-git add -A
-git commit -m "Set GitHub links"
+git add -A && git commit -m "Set GitHub links"
 ```
 
-Running the script again with another login replaces the previous owner too.
+## Releasing a new version
 
-## 2. Create the repository and push
-
-With the GitHub CLI:
+1. Bump `version` in `package.json` and add the matching section to
+   [CHANGELOG.md](CHANGELOG.md).
+2. Commit, tag, and push:
 
 ```sh
-gh repo create OWNER/dsh-plugin-deferred-prompts --public --source . --remote origin --push
-git push origin --tags
+git add -A && git commit -m "Deferred prompts <version>"
+git tag -a v<version> -m "Deferred prompts <version>"
+git push origin main --follow-tags
 ```
 
-Or create an empty repository in the GitHub web UI (no README, no license) and:
+3. Create a GitHub Release from the tag and paste the `## <version>` section of
+   [CHANGELOG.md](CHANGELOG.md) as its notes.
+
+## Installing from GitHub
+
+In DSH open **Plugins → Add plugin** and paste
+`https://github.com/D0man-0/dsh-plugin-deferred-prompts`. Append `#v1.4.0` for a
+tag or `#<full commit>` for an updatable pin.
+
+## Checks before pushing
 
 ```sh
-git remote add origin git@github.com:OWNER/dsh-plugin-deferred-prompts.git
-git push -u origin main
-git push origin --tags
-```
-
-The local folder (`dsh-deferred-prompts`) may keep its name; the GitHub repository
-should be named `dsh-plugin-deferred-prompts` to match the package.
-
-## 3. Repository settings and release
-
-- **Description**: Keep prompts you do not want to forget in a floating window inside DeepSeek Harness and send any of them to the current chat with one click, with / command, skill, and @ reference suggestions.
-- **Topics**: dsh, dsh-plugin, deepseek-harness, prompts, deferred-prompts, notes, ui
-- **Release**: create a release from tag `v1.4.0` and paste the
-  `## 1.4.0` section of [CHANGELOG.md](CHANGELOG.md).
-- CI (`.github/workflows/ci.yml`) runs on every push and pull request; the
-  README badge turns green after the first run.
-- Installing from GitHub: **Plugins → Add plugin** →
-  `https://github.com/<github-login>/dsh-plugin-deferred-prompts` (append `#v1.4.0` for a tag or
-  `#<full commit>` for an updatable pin).
-
-## Quick checks before pushing
-
-```sh
-node --check client.js
-npm test
+npm run check
 git status
 ```
